@@ -1,7 +1,11 @@
 {
+  "_defaults": {
+    "blockedOrigins": ["https://production.example.invalid"]
+  },
   "internal": {
     "uat": {
       "baseUrl": "https://uat.example.invalid/",
+      "allowedOrigins": ["https://forms.uat.example.invalid"],
       "timeZone": "Asia/Shanghai",
       "manualLogin": true,
       "role": "tester",

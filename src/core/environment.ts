@@ -3,10 +3,14 @@ import { join } from 'node:path';
 import type { Browser, Page } from '@playwright/test';
 import { parseCdpEndpoint } from './attach.ts';
 import type { Environment } from './module.ts';
+import { globalBlocklist, parseOriginList } from './route.ts';
 
 type RecordValue = Record<string, unknown>;
 type RawEnvironments = Record<string, Record<string, RecordValue>>;
-export type Environments = Record<string, Record<string, Environment>>;
+type Settings = { environments: RawEnvironments; blockedOrigins: readonly string[] };
+export type Environments = Record<string, Record<string, Environment>> & {
+  readonly [globalBlocklist]?: readonly string[];
+};
 
 const baseFile = 'config/environments.json';
 const localFile = 'config/environments.local.json';
@@ -23,12 +27,16 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
-async function readSettings(file: string, optional = false): Promise<RawEnvironments> {
+function origins(value: unknown, field: string): readonly string[] | undefined {
+  return value === undefined ? undefined : parseOriginList(value, field);
+}
+
+async function readSettings(file: string, options: { optional?: boolean; defaultsOnly?: boolean } = {}): Promise<Settings> {
   let input: string;
   try {
     input = await readFile(file, 'utf8');
   } catch (error) {
-    if (optional && isMissing(error)) return {};
+    if (options.optional && isMissing(error)) return { environments: {}, blockedOrigins: [] };
     throw new Error(`无法读取环境配置 ${file}`, { cause: error });
   }
   let content: unknown;
@@ -37,13 +45,20 @@ async function readSettings(file: string, optional = false): Promise<RawEnvironm
   } catch (error) {
     throw new Error(`${file} 包含无效 JSON`, { cause: error });
   }
-  return Object.fromEntries(Object.entries(record(content, file)).map(([system, environments]) => {
+  const { _defaults, ...systems } = record(content, file);
+  const defaults = _defaults === undefined ? {} : record(_defaults, `${file} / _defaults`);
+  const unknownDefault = Object.keys(defaults).find(key => key !== 'blockedOrigins');
+  if (unknownDefault) throw new Error(`${file} / _defaults 包含未知配置字段 ${unknownDefault}`);
+  const blockedOrigins = origins(defaults.blockedOrigins, `${file} / _defaults.blockedOrigins`) ?? [];
+  if (options.defaultsOnly) return { environments: {}, blockedOrigins };
+  const environments = Object.fromEntries(Object.entries(systems).map(([system, environments]) => {
     if (!safeName.test(system)) throw new Error(`${file} 的系统名无效`);
     return [system, Object.fromEntries(Object.entries(record(environments, `${file} / ${system}`)).map(([name, value]) => {
       if (!safeName.test(name)) throw new Error(`${file} 的环境名无效`);
       return [name, record(value, `${file} / ${system}/${name}`)];
     }))];
   }));
+  return { environments, blockedOrigins };
 }
 
 function ownEntry<T>(source: Record<string, T>, key: string): T | undefined {
@@ -58,6 +73,10 @@ function mergeSettings(defaults: RawEnvironments, local: RawEnvironments): RawEn
       const original = ownEntry(first, name) ?? {};
       const override = ownEntry(second, name) ?? {};
       const merged = { ...original, ...override };
+      const denyField = `${system}/${name} / blockedOrigins`;
+      if (original.blockedOrigins !== undefined && override.blockedOrigins !== undefined) {
+        merged.blockedOrigins = [...parseOriginList(original.blockedOrigins, denyField), ...parseOriginList(override.blockedOrigins, denyField)];
+      }
       for (const key of ['proxy', 'loginDetection']) {
         if (original[key] != null && override[key] != null) {
           const location = `${system}/${name} / ${key}`;
@@ -102,10 +121,10 @@ function boolean(value: unknown, field: string): boolean | undefined {
   return value;
 }
 
-function parseEnvironment(config: RecordValue, name: string): Environment {
+function parseEnvironment(config: RecordValue, name: string, globalDeny: readonly string[]): Environment {
   const validFields = new Set(['baseUrl', 'timeZone', 'manualLogin', 'storageState', 'timeoutMs',
     'navigationTimeoutMs', 'channel', 'cdpUrl', 'proxy', 'ignoreHTTPSErrors', 'slowMo', 'role',
-    'loginDetection', 'loginUrl', 'loginCheckUrl']);
+    'loginDetection', 'loginUrl', 'loginCheckUrl', 'allowedOrigins', 'blockedOrigins']);
   const invalidField = Object.keys(config).find(key => !validFields.has(key));
   if (invalidField) throw new Error(`${name} 包含未知配置字段 ${invalidField}`);
   const rawBase = text(config.baseUrl, 'baseUrl');
@@ -141,6 +160,8 @@ function parseEnvironment(config: RecordValue, name: string): Environment {
   const rawLoginPrefix = loginDetection && text(loginDetection.urlPrefix, 'loginDetection.urlPrefix');
   const selector = loginDetection && text(loginDetection.selector, 'loginDetection.selector');
   const cdpUrl = text(config.cdpUrl, 'cdpUrl');
+  const allowedOrigins = origins(config.allowedOrigins, 'allowedOrigins');
+  const ownDenied = origins(config.blockedOrigins, 'blockedOrigins');
   if (loginDetection && !rawLoginPrefix && !selector) throw new Error('loginDetection 至少需要 urlPrefix 或 selector');
 
   return {
@@ -152,6 +173,8 @@ function parseEnvironment(config: RecordValue, name: string): Environment {
     navigationTimeoutMs: milliseconds(config.navigationTimeoutMs, 'navigationTimeoutMs', 1),
     channel,
     cdpUrl: cdpUrl ? parseCdpEndpoint(cdpUrl).href : undefined,
+    allowedOrigins,
+    blockedOrigins: ownDenied ? [...new Set([...globalDeny, ...ownDenied])] : (globalDeny.length ? globalDeny : undefined),
     proxy: proxy && server ? {
       server,
       bypass: text(proxy.bypass, 'proxy.bypass'),
@@ -176,13 +199,18 @@ export function defaultStatePath(system: string, name: string): string {
 }
 
 export async function loadEnvironments(configFile?: string): Promise<Environments> {
-  const raw = configFile
-    ? await readSettings(configFile)
-    : mergeSettings(await readSettings(baseFile), await readSettings(localFile, true));
-  return Object.fromEntries(await Promise.all(Object.entries(raw).map(async ([system, entries]) => {
+  const explicit = configFile !== undefined;
+  const [primary, local, selected] = await Promise.all([
+    readSettings(baseFile, { optional: explicit, defaultsOnly: explicit }),
+    readSettings(localFile, { optional: true, defaultsOnly: explicit }),
+    explicit ? readSettings(configFile) : undefined,
+  ]);
+  const raw = selected?.environments ?? mergeSettings(primary.environments, local.environments);
+  const globalDeny = [...new Set([...primary.blockedOrigins, ...local.blockedOrigins, ...(selected?.blockedOrigins ?? [])])];
+  const loaded = Object.fromEntries(await Promise.all(Object.entries(raw).map(async ([system, entries]) => {
     const environments = await Promise.all(Object.entries(entries).map(async ([name, settings]) => {
       try {
-        const env = parseEnvironment(settings, `${system}/${name}`);
+        const env = parseEnvironment(settings, `${system}/${name}`, globalDeny);
         if (!env.storageState) {
           const file = defaultStatePath(system, name);
           try {
@@ -200,6 +228,7 @@ export async function loadEnvironments(configFile?: string): Promise<Environment
     }));
     return [system, Object.fromEntries(environments)];
   })));
+  return Object.assign(loaded, { [globalBlocklist]: globalDeny });
 }
 
 export async function loadEnvironment(file: string | undefined, system: string, name: string): Promise<Environment> {

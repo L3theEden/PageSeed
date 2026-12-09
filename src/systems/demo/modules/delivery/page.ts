@@ -3,7 +3,7 @@ import type { PageModule, Progress, SeedOutcome } from '../../../../core/module.
 import { assertSeedInput } from '../../../../core/workbook.ts';
 import type { TypedWorkbookCase } from '../../../../core/workbook.ts';
 import { navigate } from '../../../../core/environment.ts';
-import { chooseAsync, clearedValue, textValue } from '../../../../core/controls/form.ts';
+import { chooseAsync, clearedValue, textValue, visibleAlerts } from '../../../../core/controls/form.ts';
 import { saveAndReadBack } from '../../receipt.ts';
 import { deliveryCities, deliverySchema } from './schema.ts';
 
@@ -44,7 +44,8 @@ async function fillDelivery(page: Page, data: DeliveryCase, progress: Progress):
   const city = data.values.city;
 
   if (country !== undefined || city !== undefined) {
-    progress('delivery.fill.location');
+    if (country !== undefined) progress('delivery.fill.location', undefined, { field: 'country', stage: 'started' });
+    else progress('delivery.fill.location', undefined, { field: 'city', stage: 'started' });
     const countryBefore = await selectedCode(locationControl(form, 'country'));
     const cityControl = locationControl(form, 'city');
     const cityBefore = await selectedCode(cityControl);
@@ -54,9 +55,10 @@ async function fillDelivery(page: Page, data: DeliveryCase, progress: Progress):
       throw sourceError(data, 'country', `未知国家代码 ${desiredCountry}`);
     }
     if (typeof city === 'string') {
-      if (desiredCountry === null) throw sourceError(data, 'city', '请先在页面选择国家或在工作簿提供 country');
-      if (!deliveryCities.get(desiredCountry)?.includes(city)) {
-        throw sourceError(data, 'city', `城市 ${city} 不属于国家 ${desiredCountry}`);
+      if (desiredCountry === null || !deliveryCities.get(desiredCountry)?.includes(city)) {
+        progress('delivery.fill.city', undefined, { field: 'city', stage: 'started' });
+        throw sourceError(data, 'city', desiredCountry === null ? '请先在页面选择国家或在工作簿提供 country' :
+          `城市 ${city} 不属于国家 ${desiredCountry}`);
       }
     }
 
@@ -68,13 +70,18 @@ async function fillDelivery(page: Page, data: DeliveryCase, progress: Progress):
         country: { before: countryBefore, after: country },
         city: { before: cityBefore, after: currentCity },
         cityProvided: city !== undefined,
-      });
+      }, { field: 'country', stage: 'verified' });
       if (country !== null && cityBefore !== null && city === undefined) {
+        progress('delivery.fill.city', undefined, { field: 'city', stage: 'started' });
         throw sourceError(data, 'city', '国家变更后页面已清空原城市。请提供该国家的城市，或显式清空以保留草稿');
       }
+    } else if (country !== undefined) {
+      progress('delivery.fill.country', undefined, { field: 'country', stage: 'verified' });
     }
-    if (city !== undefined && city !== currentCity) {
-      await selectLocation(form, 'city', city);
+    if (city !== undefined) {
+      progress('delivery.fill.city', undefined, { field: 'city', stage: 'started' });
+      if (city !== currentCity) await selectLocation(form, 'city', city);
+      progress('delivery.fill.city', undefined, { field: 'city', stage: 'verified' });
     }
   }
 
@@ -82,9 +89,11 @@ async function fillDelivery(page: Page, data: DeliveryCase, progress: Progress):
     const input = data.values[field];
     if (input === undefined) continue;
     const entered = input ?? '';
-    progress(`delivery.fill.${field}`, { value: entered });
+    const step = `delivery.fill.${field}`;
+    progress(step, undefined, { field, stage: 'started' });
     const control = form.getByTestId(field);
     await textValue(control, entered, timeout);
+    progress(step, undefined, { field, stage: 'verified' });
   }
 }
 
@@ -113,6 +122,8 @@ async function seedDelivery(page: Page, data: DeliveryCase, progress: Progress):
 export const deliveryModule = {
   schema: deliverySchema,
   dataFile: 'data/delivery.xlsx',
+  urlPatterns: ['/delivery/new'],
+  fillEffects: { country: ['city'] },
   autoSaveNotice: '本地配送页仅在点击 Save delivery 后写入，国家切换会清空当前城市。',
   async open(page, environment) {
     await navigate(page, new URL('/delivery/new', environment.baseUrl).href, environment);
@@ -122,6 +133,9 @@ export const deliveryModule = {
   },
   fill: fillDelivery,
   readValues: readDeliveryForm,
+  fieldLocator: (page, field) => field === 'city' || field === 'country' ?
+    locationControl(deliveryForm(page), field) : deliveryForm(page).getByTestId(field),
+  readValidationErrors: page => visibleAlerts(deliveryForm(page)),
   seed: seedDelivery,
 } satisfies PageModule<typeof deliverySchema>;
 

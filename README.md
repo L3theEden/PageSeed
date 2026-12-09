@@ -35,7 +35,9 @@ npm run ps -- fill --cdp http://127.0.0.1:9222 --url http://127.0.0.1:4173/profi
 ## 数据、造数与交接
 
 - 员工档案、配送和带动态明细的订单均有脱敏样例，保存在 `data/`。支持在 Excel 中维护行和明细，支持预览、临时覆写以及生成或检查模板。
+- `npm link` 安装全局 `pageseed`。配置本机 CDP 后，可凭表单 URL 和用例原位补填，也可用 `capture` 把手工填写的原页保存为新工作簿。
 - Seed 经页面提交并按业务 ID 读回。支持单条、顺序批量和显式注册的短链路；提交结果未知时用原运行中的查询线索核对。
 - [日常使用指南](docs/daily-use.md)包括登录复用、填写、Excel 契约和台账命令。[开发与接入指南](docs/internal-adapter.md)包括环境配置、脚手架、实际适配和真实试点要求。
 - [本地里程碑验收](docs/local-milestones.md)记录路线图的命令和实际证据。[v0.1 归档验收](docs/acceptance.md)保留首版记录，历史运行产物仅在原工作区。
+- [v1.1 验收](docs/v1.1-acceptance.md)记录网址护栏、覆盖保护、页面采值及导出兼容验证。
 - `npm run check` 做类型检查，`npm test` 执行完整套件。默认单 worker、零重试。测试使用独立的 4180 端口，可通过 `PAGESEED_TEST_PORT` 改端口。

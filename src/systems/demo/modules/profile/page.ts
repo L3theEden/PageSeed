@@ -5,7 +5,7 @@ import { assertSeedInput } from '../../../../core/workbook.ts';
 import type { TypedWorkbookCase } from '../../../../core/workbook.ts';
 import { navigate } from '../../../../core/environment.ts';
 import { saveAndReadBack } from '../../receipt.ts';
-import { textValue } from '../../../../core/controls/form.ts';
+import { textValue, visibleAlerts } from '../../../../core/controls/form.ts';
 import { profileSchema } from './schema.ts';
 
 type ProfileCase = TypedWorkbookCase<typeof profileSchema>;
@@ -16,7 +16,8 @@ async function fillProfile(page: Page, input: ProfileCase, progress: Progress) {
   for (const field of fields) {
     const value = input.values[field];
     if (value === undefined) continue;
-    progress(`profile.fill.${field}`);
+    const step = `profile.fill.${field}`;
+    progress(step, undefined, { field, stage: 'started' });
     const control = page.getByTestId(field);
     if (field === 'active') {
       if (typeof value !== 'boolean') throw new Error('active 为二态复选框，清空请填写 FALSE');
@@ -25,6 +26,7 @@ async function fillProfile(page: Page, input: ProfileCase, progress: Progress) {
     } else {
       await textValue(control, value === null ? null : String(value));
     }
+    progress(step, undefined, { field, stage: 'verified' });
   }
 }
 
@@ -56,6 +58,7 @@ export async function submitProfile(
 export const profileModule = {
   schema: profileSchema,
   dataFile: 'data/profile.xlsx',
+  urlPatterns: ['/profile/new'],
   autoSaveNotice: '创建表单仅在点击 Save profile 后写入。',
   async open(page, environment) {
     await navigate(page, new URL('/profile/new', environment.baseUrl).href, environment);
@@ -65,5 +68,7 @@ export const profileModule = {
   },
   fill: fillProfile,
   readValues: readProfileForm,
+  fieldLocator: (page, field) => page.getByRole('form', { name: 'Profile', exact: true }).getByTestId(field),
+  readValidationErrors: page => visibleAlerts(page.getByRole('form', { name: 'Profile', exact: true })),
   seed: submitProfile,
 } satisfies PageModule<typeof profileSchema>;

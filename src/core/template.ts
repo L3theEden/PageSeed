@@ -34,13 +34,15 @@ function makeInputSheet(workbook: ExcelJS.Workbook, name: 'data' | 'items', fiel
   rows: readonly TemplateRow[],
 ) {
   const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
-  const fieldsInOrder = ['case_id', ...(name === 'items' ? ['line_no'] : []), 'enabled', ...Object.keys(fields)];
+  const fieldsInOrder = ['case_id', ...(name === 'items' ? ['line_no'] : []), 'enabled',
+    ...Object.keys(fields), ...(name === 'data' ? ['case_name'] : [])];
   if (new Set(fieldsInOrder).size !== fieldsInOrder.length) {
     throw new Error(`${name} 的 schema 字段与保留表头冲突。请修正模块字段名。`);
   }
   sheet.columns = fieldsInOrder.map((key) => {
     const definition = fields[key];
-    const kind = definition ? fieldSpec(definition).kind : key === 'case_id' ? 'text' : undefined;
+    const kind = definition ? fieldSpec(definition).kind :
+      key === 'case_id' || key === 'case_name' ? 'text' : undefined;
     const numFmt = kind === 'date' ? 'yyyy-mm-dd' :
       kind !== undefined && kind !== 'number' && kind !== 'boolean' ? '@' : undefined;
     return { header: key, key, width: Math.max(key.length + 5, 22), style: numFmt ? { numFmt } : undefined };
@@ -74,6 +76,7 @@ export async function initTemplate(path: string, schema: WorkbookSchema, example
     ['data / items', 'case_id', '用例标识', '文本', '是', '保持唯一，编号含前导零时必须以文本输入。'],
     ['data / items', 'enabled', '启用', '布尔值', '否', '留空默认为启用。FALSE 将该行保留为草稿。'],
     ...(detail ? [['items', 'line_no', '明细顺序', '正整数', '是', '同一用例下不可重复。']] : []),
+    ['data', 'case_name', '用例名称', '文本', '否', '可填写中文说明，用于查看用例和运行记录。'],
   ]);
   styleHeader(help);
   let enumCount = 0;
@@ -143,7 +146,7 @@ export async function checkTemplate(path: string, schema: WorkbookSchema): Promi
 
   const expected: [sheet: string, required: string[], optional: string[]][] = [
     ['meta', ['key', 'value'], []],
-    ['data', ['case_id'], ['enabled', ...Object.keys(schema.fields)]],
+    ['data', ['case_id'], ['enabled', ...Object.keys(schema.fields), 'case_name']],
   ];
   if (schema.items) expected.push(['items', ['case_id', 'line_no'], ['enabled', ...Object.keys(schema.items.fields)]]);
   for (const [sheet, required, optional] of expected) {

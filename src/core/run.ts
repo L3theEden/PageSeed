@@ -4,13 +4,19 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { chromium } from '@playwright/test';
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, Dialog, Frame, Page } from '@playwright/test';
 import { connectAttachedPage } from './attach.ts';
 import type { AttachOptions } from './attach.ts';
+import { formatTable } from './console-table.ts';
 import { assertAuthenticated, contextOptions, launchOptions } from './environment.ts';
+import { checkSelection, selectFill, shellWord } from './fill-selection.ts';
+import type { FillSelection } from './fill-selection.ts';
+import { highlightFill } from './highlight.ts';
+import type { FieldComparison } from './highlight.ts';
 import { runsRoot } from './ledger.ts';
-import type { Environment, PageModule, PageValues, Progress, SeedOutcome } from './module.ts';
+import type { Environment, FieldProgress, PageModule, PageValues, Progress, SeedOutcome } from './module.ts';
 import { createRedactor, masked } from './redact.ts';
+import { assertAllowedOrigin } from './route.ts';
 import { applyOverrides, assertSeedInput, fieldSpec, loadWorkbook, selectCase } from './workbook.ts';
 import type { WorkbookCase, WorkbookSchema } from './workbook.ts';
 
@@ -28,11 +34,25 @@ export interface RunOptions {
   dryRun?: boolean;
   trace?: boolean;
   record?: boolean;
+  configFile?: string;
+  selection?: FillSelection;
+  noHighlight?: boolean;
+  json?: boolean;
+  onPrepared?: (caseId: string, attachedUrl?: string) => Promise<void>;
+  onReport?: (report: RunReport) => void;
 }
 
 export interface RunResult {
   exitCode: number;
   outcome?: SeedOutcome;
+}
+
+export interface RunReport {
+  runId: string; mode: string; system: string; environment: string; module: string; status: string;
+  codeVersion: string; templateVersion: number; workbook: string; requestedCase: string; caseName?: string;
+  redaction: { applied: boolean; sensitive: boolean };
+  data?: WorkbookCase; effectiveData?: WorkbookCase; outcome?: SeedOutcome; error?: string; evidence: string[];
+  steps: { step: string; at: string; detail?: unknown; field?: FieldProgress }[];
 }
 
 function newRunId() {
@@ -66,22 +86,25 @@ export function dataError(error: unknown, module: Pick<PageModule, 'schema'>) {
 }
 
 function compareFields(fields: WorkbookSchema['fields'], input: WorkbookCase['values'],
-  before: Record<string, unknown>, after: Record<string, unknown>, lineNo?: number) {
+  before: Record<string, unknown>, after: Record<string, unknown>, lineNo?: number,
+  protectedFields?: ReadonlySet<string>): FieldComparison[] {
   return Object.entries(fields).map(([field, specification]) => {
     const value = Object.hasOwn(input, field) ? input[field] : undefined;
     const sensitive = fieldSpec(specification).sensitive;
+    const changed = JSON.stringify(before[field]) !== JSON.stringify(after[field]);
     return {
       field, lineNo,
-      action: value === undefined ? '跳过' : value === null ? '清空' : '填写',
+      action: protectedFields?.has(field) ? '跳过(已有值)' : value === undefined ? '跳过' : value === null ? '清空' : '填写',
       before: sensitive ? masked : before[field],
       after: sensitive ? masked : after[field],
-      linkedChange: value === undefined && JSON.stringify(before[field]) !== JSON.stringify(after[field]),
+      linkedChange: value === undefined && changed,
+      changed,
     };
   });
 }
 
-function observe(before: PageValues, after: PageValues, data: WorkbookCase, module: PageModule) {
-  const summary = compareFields(module.schema.fields, data.values, before, after);
+function observe(before: PageValues, after: PageValues, data: WorkbookCase, module: PageModule, protectedFields: ReadonlySet<string>) {
+  const summary = compareFields(module.schema.fields, data.values, before, after, undefined, protectedFields);
   const items = module.schema.items;
   if (!items || !before.items || !after.items) return summary;
   const inputs = new Map(data.items?.map(item => [item.lineNo, item.values]));
@@ -92,18 +115,13 @@ function observe(before: PageValues, after: PageValues, data: WorkbookCase, modu
     compareFields(items.fields, inputs.get(lineNo) ?? {}, prior.get(lineNo) ?? {}, current.get(lineNo) ?? {}, lineNo)));
 }
 
-function makeJournal(options: RunOptions, runId: string) {
+function makeJournal(options: RunOptions, runId: string, log: (...args: unknown[]) => void) {
   const dir = join(runsRoot, runId);
   const journal = join(dir, 'run.json');
   const redactor = createRedactor(options.module.schema);
   const write = (options.mode !== 'validate' && !options.dryRun) || options.record;
   if (write) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const record: {
-    runId: string; mode: string; system: string; environment: string; module: string; status: string;
-    codeVersion: string; templateVersion: number; workbook: string; requestedCase: string; redaction: { applied: boolean; sensitive: boolean };
-    data?: WorkbookCase; outcome?: SeedOutcome; error?: string; evidence: string[];
-    steps: { step: string; at: string; detail?: unknown }[];
-  } = {
+  const record: RunReport = {
     runId, mode: options.mode, system: options.system, environment: options.environmentName, module: options.module.schema.moduleId,
     status: 'started', codeVersion: codeVersion(), templateVersion: options.module.schema.version, workbook: options.dataFile,
     requestedCase: options.caseId, redaction: { applied: true, sensitive: redactor.sensitive }, steps: [], evidence: [],
@@ -113,20 +131,31 @@ function makeJournal(options: RunOptions, runId: string) {
     writeFileSync(`${journal}.tmp`, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
     renameSync(`${journal}.tmp`, journal);
   }
-  const progress: Progress = (step, detail) => {
+  const progress: Progress = (step, detail, field) => {
     const safe = redactor.redact(detail);
-    record.steps.push({ step, at: new Date().toISOString(), detail: safe });
+    record.steps.push({ step, at: new Date().toISOString(), detail: safe, field });
     save();
-    console.log(`[${step}]`, safe ?? '');
+    if (step === 'page.comparison') {
+      if (!options.json) {
+        log(formatTable(['字段', '动作', '填前', '填后', '联动'], (safe as FieldComparison[]).map(entry => [
+          entry.lineNo === undefined ? entry.field : `${entry.lineNo}.${entry.field}`,
+          entry.action, entry.before, entry.after, entry.linkedChange ? '是' : '',
+        ])));
+      }
+    } else if (field?.stage !== 'verified') log(`[${step}]`, safe ?? '');
   };
+  let reported = false;
   function announce() {
-    if (write) console.log(`运行记录 ${journal}`);
+    if (reported) return;
+    reported = true;
+    options.onReport?.(record);
+    if (write) log(`运行记录 ${journal}`);
   }
   return { dir, record, save, announce, progress, redactor };
 }
 
-function operator(page: Page) {
-  const input = createInterface({ input: process.stdin, output: process.stdout });
+function operator(page: Page, log: (...args: unknown[]) => void) {
+  const input = createInterface({ input: process.stdin, output: process.stderr });
   const lines = input[Symbol.asyncIterator]();
   let close!: () => void;
   const closed = new Promise<undefined>(resolve => { close = () => resolve(undefined); });
@@ -135,7 +164,7 @@ function operator(page: Page) {
   input.on('SIGINT', () => process.emit('SIGINT'));
   return {
     async ask(message: string): Promise<string | undefined> {
-      console.log(message);
+      log(message);
       const line = await Promise.race([lines.next(), closed]);
       if (!line || line.done) return closed;
       return line.value.trim();
@@ -144,10 +173,33 @@ function operator(page: Page) {
   };
 }
 
+function recoveryCommand(options: RunOptions, caseId: string, fields: readonly string[]) {
+  const args = ['pageseed', 'fill', '--system', options.system, '--env', options.environmentName,
+    '--module', options.module.schema.moduleId, '--data', options.dataFile, '--case', caseId, '--only', fields.join(',')];
+  if (options.configFile) args.push('--config', options.configFile);
+  if (options.selection?.onlyEmpty) args.push('--only-empty');
+  if (options.attach) {
+    const url = new URL(options.attach.url);
+    if (url.search || url.hash) args.push('--url-clip');
+    else args.push('--url', url.href);
+    const cdp = new URL(options.attach.cdpUrl);
+    if (cdp.protocol === 'ws:' || cdp.protocol === 'wss:') {
+      cdp.protocol = cdp.protocol === 'ws:' ? 'http:' : 'https:';
+      cdp.pathname = '/';
+    }
+    args.push('--cdp', cdp.origin);
+    if (options.attach.incognito) args.push('--incognito');
+    if (options.attach.title && !/[\p{C}]/u.test(options.attach.title)) args.push('--title', options.attach.title);
+  }
+  return args.map(shellWord).join(' ');
+}
+
 export async function run(options: RunOptions): Promise<RunResult> {
   const { mode, environment, module, dataFile, attach } = options;
+  const selection = options.selection ?? {};
+  const log = options.json ? console.error : console.log;
   const firstRunId = newRunId();
-  let current = makeJournal(options, firstRunId);
+  let current = makeJournal(options, firstRunId, log);
   let context: BrowserContext | undefined;
   let page: Page | undefined;
   let cleanup: (() => Promise<void>) | undefined;
@@ -156,6 +208,23 @@ export async function run(options: RunOptions): Promise<RunResult> {
   let interrupted = false;
   const cancellation = new AbortController();
   let onPage = false;
+  let originFailure: Error | undefined;
+  let effective: WorkbookCase | undefined;
+  let activeField: FieldProgress | undefined;
+  let dialogListener: ((dialog: Dialog) => void) | undefined;
+  let navigationListener: ((frame: Frame) => void) | undefined;
+  const completed = new Set<string>();
+  function assertAttachedOrigin(url: string) {
+    if (originFailure) throw originFailure;
+    if (!attach) return;
+    try {
+      assertAllowedOrigin(url, environment);
+    } catch (error) {
+      originFailure = error as Error;
+      onPage = false;
+      throw error;
+    }
+  }
   const signal = () => {
     interrupted = true;
     cancellation.abort(new Error('已中断'));
@@ -171,18 +240,35 @@ export async function run(options: RunOptions): Promise<RunResult> {
     current.record.status = status;
     return { exitCode: 0 };
   }
+  function remember(data: WorkbookCase) {
+    current.redactor.collect(data);
+    current.record.data = current.redactor.redact(data);
+    current.record.caseName = current.redactor.redact(data.caseName);
+  }
+  const track: Progress = (step, detail, field) => {
+    if (field?.stage === 'started') activeField = field;
+    if (field?.stage === 'verified') {
+      if (field.lineNo === undefined) completed.add(field.field);
+      activeField = undefined;
+    }
+    current.progress(step, detail, field);
+  };
   process.once('SIGINT', signal);
   try {
     current.progress('validate.workbook');
+    if (mode === 'fill') checkSelection(module, selection);
     let data = await loadCase(options.caseId, firstRunId);
-    current.redactor.collect(data);
-    current.record.data = current.redactor.redact(data);
+    remember(data);
     if (mode === 'validate' || options.dryRun) {
       if (mode === 'seed') {
         if (!module.seed) throw new Error('该模块未注册独立 Seed 路径');
         assertSeedInput(data, module.schema);
       }
-      console.log(JSON.stringify(current.redactor.redact(data), null, 2));
+      if (mode === 'fill') {
+        current.record.effectiveData = current.redactor.redact(selectFill(data, module, selection).effective);
+        if (selection.onlyEmpty) log('--only-empty 会在读取实际页面后判定，预览只显示候选字段。');
+      }
+      if (!options.json) log(JSON.stringify(current.record.effectiveData ?? current.redactor.redact(data), null, 2));
       return readOnlyStatus(options.dryRun ? 'planned' : 'valid');
     }
     if (mode === 'seed') {
@@ -190,10 +276,12 @@ export async function run(options: RunOptions): Promise<RunResult> {
       assertSeedInput(data, module.schema);
     }
     if (!attach && environment.manualLogin && !process.stdin.isTTY) throw new Error('人工登录需要交互终端');
-    if (mode === 'fill') console.log(`填写前提示 ${module.autoSaveNotice}`);
+    if (attach) assertAttachedOrigin(attach.url);
+    await options.onPrepared?.(data.caseId);
+    if (mode === 'fill') log(`填写前提示 ${module.autoSaveNotice}`);
     if (attach) {
       current.progress('browser.attach');
-      const attached = await connectAttachedPage({ ...attach, signal: cancellation.signal });
+      const attached = await connectAttachedPage({ ...attach, environment, signal: cancellation.signal });
       page = attached.page;
       context = page.context();
       cleanup = attached.disconnect;
@@ -207,7 +295,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       page = await context.newPage();
       if (environment.manualLogin) {
         current.progress('browser.login');
-        terminal = operator(page);
+        terminal = operator(page, log);
         await page.goto(new URL(environment.loginUrl ?? environment.baseUrl, environment.baseUrl).href);
         if (await terminal.ask('请在浏览器完成登录后，在终端按 Enter。') === undefined) throw new Error('登录期间浏览器已关闭或操作已取消');
       }
@@ -217,36 +305,85 @@ export async function run(options: RunOptions): Promise<RunResult> {
       return { exitCode: 130 };
     }
     const active = page;
+    dialogListener = dialog => {
+      try {
+        assertAttachedOrigin(active.url());
+      } catch {
+        void cleanup?.().catch(() => undefined);
+        return;
+      }
+      const type = dialog.type();
+      const detail = { type, message: current.redactor.sensitive ? masked : dialog.message(),
+        response: type === 'alert' ? 'acknowledged' : 'dismissed' };
+      const operation = type === 'alert' ? dialog.accept() : dialog.dismiss();
+      void operation.catch(() => undefined);
+      current.progress('page.dialog', detail);
+    };
+    active.on('dialog', dialogListener);
+    if (attach) {
+      navigationListener = frame => {
+        if (frame !== active.mainFrame()) return;
+        try {
+          assertAttachedOrigin(frame.url());
+        } catch {
+          void cleanup?.().catch(() => undefined);
+        }
+      };
+      active.on('framenavigated', navigationListener);
+    }
     while (true) {
+      completed.clear();
+      activeField = undefined;
+      effective = undefined;
       current.progress(attach ? 'page.assertAttached' : 'page.open');
       if (!attach) await module.open(active, environment, options.params);
+      else assertAttachedOrigin(active.url());
       await assertAuthenticated(active, environment);
       await module.assertReady(active);
+      assertAttachedOrigin(active.url());
+      if (attach) await options.onPrepared?.(data.caseId, active.url());
       onPage = true;
       if (!current.redactor.sensitive && (!attach || options.trace)) {
-        if (attach) console.log('附着 trace 可能录入同一上下文其他标签页，请先审查再分享。');
+        if (attach) log('附着 trace 可能录入同一上下文其他标签页，请先审查再分享。');
         await context.tracing.start({ screenshots: true, snapshots: true });
         tracing = context;
       }
       current.progress('page.fill');
       const before = await module.readValues?.(active);
+      assertAttachedOrigin(active.url());
       for (const [key, value] of Object.entries(before ?? {})) current.redactor.remember(key, value);
       for (const item of before?.items ?? []) {
         for (const [key, value] of Object.entries(item)) current.redactor.remember(key, value);
       }
-      await module.fill(active, data, current.progress);
+      const planned = mode === 'fill' ? selectFill(data, module, selection, before) : { effective: data, protectedFields: new Set<string>() };
+      effective = planned.effective;
+      if (mode === 'fill' && options.selection) current.record.effectiveData = current.redactor.redact(effective);
+      assertAttachedOrigin(active.url());
+      await module.fill(active, effective, track);
+      assertAttachedOrigin(active.url());
       const after = await module.readValues?.(active);
-      if (before && after) current.progress('page.comparison', observe(before, after, data, module));
+      assertAttachedOrigin(active.url());
+      const comparison = before && after ? observe(before, after, effective, module, planned.protectedFields) : undefined;
+      if (comparison) current.progress('page.comparison', comparison);
       if (mode === 'seed') {
         current.progress('seed.start');
         const outcome = await module.seed!(active, data, current.progress);
         current.record.outcome = current.redactor.redact(outcome);
         current.record.status = outcome.status;
-        if (outcome.status === 'created') console.log(`已读回创建记录 ${current.redactor.redact(outcome.businessId)}`);
+        if (outcome.status === 'created') log(`已读回创建记录 ${current.redactor.redact(outcome.businessId)}`);
         else console.error(current.redactor.redact(outcome.reason));
         if (outcome.status === 'unknown') console.error(`提交结果待确认，请先查询 ${current.redactor.redact(outcome.lookup)}`);
         return { exitCode: outcome.status === 'created' ? 0 : outcome.status === 'unknown' ? 2 : 1, outcome };
       }
+      if (module.readValidationErrors) {
+        const warnings = await module.readValidationErrors(active).catch(() => undefined);
+        assertAttachedOrigin(active.url());
+        if (!warnings) current.progress('页面告警', '无法读取页面校验提示，请在表单上核对。');
+        for (const warning of warnings ?? []) current.progress('页面告警', current.redactor.sensitive ? masked : warning);
+      }
+      assertAttachedOrigin(active.url());
+      if (comparison && !options.noHighlight) await highlightFill(active, module, comparison).catch(() => undefined);
+      assertAttachedOrigin(active.url());
       current.record.status = 'filled';
       current.progress('fill.handoff');
       if (attach) return { exitCode: 0 };
@@ -255,7 +392,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
         tracing = undefined;
       }
       current.announce();
-      terminal ??= operator(active);
+      terminal ??= operator(active, log);
       const next = await terminal.ask('可在同一窗口继续操作。输入下一条 case_id 可重开同模块表单填写，按 Enter 或关闭页面结束。');
       if (!next) return { exitCode: interrupted ? 130 : 0 };
       const nextId = newRunId();
@@ -275,16 +412,30 @@ export async function run(options: RunOptions): Promise<RunResult> {
           }
         } while (true);
       }
-      current = makeJournal({ ...options, caseId: data.caseId }, nextId);
-      current.redactor.collect(data);
-      current.record.data = current.redactor.redact(data);
+      current = makeJournal({ ...options, caseId: data.caseId }, nextId, log);
+      remember(data);
+      await options.onPrepared?.(data.caseId);
       onPage = false;
     }
   } catch (error) {
     current.record.status = interrupted ? 'interrupted' : 'failed';
-    const detail = onPage && current.redactor.sensitive ? '敏感运行中止，请在浏览器核查该步骤。' : dataError(error, module);
+    const detail = originFailure?.message ?? (onPage && current.redactor.sensitive ? '敏感运行中止，请在浏览器核查该步骤。' : dataError(error, module));
     current.record.error = current.redactor.redact(detail);
     console.error(`${current.record.steps.at(-1)?.step ?? 'run'} ${current.record.error}`);
+    if (mode === 'fill' && effective && !interrupted && !originFailure) {
+      const failed = activeField;
+      const remaining = Object.keys(effective.values).filter(key => !completed.has(key) && key !== failed?.field);
+      const fields = failed && failed.lineNo === undefined && Object.hasOwn(effective.values, failed.field) ?
+        [failed.field, ...remaining] : remaining;
+      const command = fields.length ? recoveryCommand(options, current.record.requestedCase, fields) : undefined;
+      current.progress('fill.recovery', { completed: [...completed], failed, remaining, command });
+      if (command && !options.json) {
+        if (options.overrides?.length) log('复填时请按需重新传入原来的 --set 覆写。');
+        if (Object.keys(options.params ?? {}).length) log('复填时请重新提供原来的 --param 导航参数。');
+        if (command.includes('--url-clip')) log('复填前将原表单网址复制到剪贴板。');
+        log(`可在确认目标表单状态后续填\n${current.redactor.redact(command)}`);
+      }
+    }
     return { exitCode: interrupted ? 130 : 1 };
   } finally {
     const failure = ['failed', 'rejected', 'unknown'].includes(current.record.status);
@@ -293,11 +444,16 @@ export async function run(options: RunOptions): Promise<RunResult> {
       await page.screenshot({ path: screenshot, timeout: 2500 }).then(() => current.record.evidence.push(screenshot), () => undefined);
     }
     if (tracing) {
-      const path = failure ? join(current.dir, 'trace.zip') : undefined;
+      const path = failure && !originFailure ? join(current.dir, 'trace.zip') : undefined;
       await tracing.tracing.stop({ path }).then(() => { if (path) current.record.evidence.push(path); }, () => undefined);
     }
+    for (const path of current.record.evidence) {
+      log(`${path.endsWith('.png') ? 'open' : 'npx playwright show-trace'} ${shellWord(path)}`);
+    }
     current.save();
-    if (attach || current.record.status !== 'filled') current.announce();
+    current.announce();
+    if (dialogListener) page?.off('dialog', dialogListener);
+    if (navigationListener) page?.off('framenavigated', navigationListener);
     terminal?.stop();
     process.off('SIGINT', signal);
     await cleanup?.().catch(() => undefined);

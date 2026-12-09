@@ -1,7 +1,9 @@
+import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import ExcelJS from 'exceljs';
 import type { Cell, Row, Worksheet } from 'exceljs';
-import { fieldSpec, isBlank, parseField, resolveOptions } from './workbook-fields.ts';
+import JSZip from 'jszip';
+import { assertVisibleWorkbookText, fieldSpec, isBlank, parseField, resolveOptions } from './workbook-fields.ts';
 import type { CellInput, Fields, FieldValue, TypedValues, WorkbookOptions } from './workbook-fields.ts';
 
 export { fieldSpec } from './workbook-fields.ts';
@@ -30,6 +32,7 @@ export interface WorkbookItem {
 
 export interface WorkbookCase {
   caseId: string;
+  caseName?: string;
   source: WorkbookLocation;
   values: Partial<Record<string, FieldValue>>;
   items?: WorkbookItem[];
@@ -82,6 +85,7 @@ function readCell(cell: Cell): CellInput {
       if (typeof value === 'object' && value !== null && !(value instanceof Date)) {
         throw new Error('单元格类型不受支持。请粘贴为纯文本或固定值。');
       }
+      if (typeof value === 'string') assertVisibleWorkbookText(value);
       return value;
     }
   }
@@ -162,7 +166,9 @@ function readMeta(sheet: Worksheet, schema: WorkbookSchema, issues: InputIssues)
 
 type ColumnMap = Map<number, string>;
 
-function readColumns(sheet: Worksheet, fields: Fields, required: readonly string[], issues: InputIssues): ColumnMap {
+function readColumns(sheet: Worksheet, fields: Fields, required: readonly string[], optional: readonly string[],
+  issues: InputIssues,
+): ColumnMap {
   const columns: ColumnMap = new Map();
   const seen = new Set<string>();
   sheet.getRow(1).eachCell((cell, column) => {
@@ -172,7 +178,7 @@ function readColumns(sheet: Worksheet, fields: Fields, required: readonly string
       issues.add(sheet.name, 1, '表头应为稳定文本键，且首尾无空格。请从模板复制正确名称。', 'header', cell);
       return;
     }
-    if (!required.includes(field) && field !== 'enabled' && !Object.hasOwn(fields, field)) {
+    if (!required.includes(field) && !optional.includes(field) && !Object.hasOwn(fields, field)) {
       issues.add(sheet.name, 1, '列名不在该模块的模板内。请核对列名，或将该列移至其他工作簿。', field, cell);
     } else if (seen.has(field)) {
       issues.add(sheet.name, 1, '表头重复。请只保留一列。', field, cell);
@@ -189,6 +195,7 @@ function readColumns(sheet: Worksheet, fields: Fields, required: readonly string
 
 interface RawRow {
   caseId: string;
+  caseName?: string;
   lineNo?: number;
   source: WorkbookLocation;
   values: WorkbookCase['values'];
@@ -208,7 +215,8 @@ function readRows(sheet: Worksheet, fields: Fields, issues: InputIssues, options
   detail: boolean, disabledParents: Set<string>,
 ): RawRow[] {
   const required = detail ? ['case_id', 'line_no'] : ['case_id'];
-  const columns = readColumns(sheet, fields, required, issues);
+  const optional = detail ? ['enabled'] : ['enabled', 'case_name'];
+  const columns = readColumns(sheet, fields, required, optional, issues);
   const byKey = new Map([...columns].map(([index, field]) => [field, index]));
   const rows: RawRow[] = [];
   let rowCount = 0;
@@ -242,8 +250,14 @@ function readRows(sheet: Worksheet, fields: Fields, issues: InputIssues, options
       return;
     }
 
+    const name = primitive.get('case_name');
+    if (name && !isBlank(name.value) && typeof name.value !== 'string') {
+      issues.add(sheet.name, rowNumber, 'case_name 应为纯文本或留空。请使用文本格式重新键入。', 'case_name', name.cell);
+    }
+    const caseName = typeof name?.value === 'string' ? name.value : undefined;
     const entries: [string, FieldValue][] = [];
     for (const [field, { cell, value }] of primitive) {
+      if (required.includes(field) || optional.includes(field)) continue;
       const definition = fields[field];
       if (!Object.hasOwn(fields, field) || definition === undefined) continue;
       const parsed = issues.check(sheet.name, rowNumber, field, cell, () => parseField(value, definition, issues.file, options));
@@ -267,12 +281,55 @@ function readRows(sheet: Worksheet, fields: Fields, issues: InputIssues, options
       }
     }
     if (caseId && (!detail || lineNo !== undefined)) {
-      rows.push({ caseId, lineNo, source: { file: issues.file, sheet: sheet.name, row: rowNumber },
+      rows.push({ caseId, caseName, lineNo, source: { file: issues.file, sheet: sheet.name, row: rowNumber },
         values: Object.fromEntries(entries), caseCell, lineCell });
     }
   });
   if (!detail && rowCount === 0) issues.add(sheet.name, 1, '工作簿没有数据行。请先在 data 中填写至少一个用例。', 'case_id');
   return rows;
+}
+
+const legacyNumbersSheet = 'xl/worksheets/sheet.xml';
+
+async function normalizeLegacyNumbersPart(bytes: Buffer): Promise<Buffer> {
+  // ZIP member names are uncompressed. Avoid reparsing ordinary Excel and WPS workbooks.
+  if (!bytes.includes(legacyNumbersSheet)) return bytes;
+  const archive = await JSZip.loadAsync(bytes);
+  const legacy = archive.file(legacyNumbersSheet);
+  if (!legacy) return bytes;
+  const relationshipsPath = 'xl/_rels/workbook.xml.rels';
+  const typesPath = '[Content_Types].xml';
+  const [relationships, types] = await Promise.all([
+    archive.file(relationshipsPath)?.async('string'), archive.file(typesPath)?.async('string'),
+  ]);
+  if (!relationships || !types) throw new Error('Apple Numbers 导出缺少工作表关系或类型声明。');
+  const sheetPart = (suffix: string) => `xl/worksheets/sheet${suffix}.xml`;
+  const sheetRelationships = (suffix: string) => `xl/worksheets/_rels/sheet${suffix}.xml.rels`;
+  let index = 1;
+  while (archive.file(sheetPart(String(index))) || archive.file(sheetRelationships(String(index)))) index++;
+  const suffix = String(index);
+  const targetName = `sheet${suffix}.xml`;
+  const normalizedRelationships = relationships.replace(
+    /(\bTarget\s*=\s*)(["'])(?:\/xl\/|\.\/)?worksheets\/sheet\.xml\2/gu,
+    (_whole, prefix: string, quote: string) => `${prefix}${quote}worksheets/${targetName}${quote}`,
+  );
+  const normalizedTypes = types.replace(
+    /(\bPartName\s*=\s*(["'])\/xl\/worksheets\/)sheet\.xml\2/gu,
+    (_whole, prefix: string, quote: string) => `${prefix}${targetName}${quote}`,
+  );
+  if (normalizedRelationships === relationships || normalizedTypes === types) {
+    throw new Error('无法识别 Apple Numbers 导出的旧版工作表关系。');
+  }
+  archive.file(sheetPart(suffix), await legacy.async('uint8array'));
+  archive.remove(legacyNumbersSheet);
+  const related = archive.file(sheetRelationships(''));
+  if (related) {
+    archive.file(sheetRelationships(suffix), await related.async('uint8array'));
+    archive.remove(sheetRelationships(''));
+  }
+  archive.file(relationshipsPath, normalizedRelationships);
+  archive.file(typesPath, normalizedTypes);
+  return archive.generateAsync({ type: 'nodebuffer' });
 }
 
 export async function readWorkbookFile(path: string): Promise<{ file: string; workbook: ExcelJS.Workbook }> {
@@ -281,7 +338,8 @@ export async function readWorkbookFile(path: string): Promise<{ file: string; wo
   const source = { file, sheet: 'workbook', row: 1 };
   if (extname(file).toLowerCase() !== '.xlsx') throw new WorkbookInputError(source, '请使用 .xlsx 工作簿。');
   try {
-    await workbook.xlsx.readFile(file);
+    const bytes = await normalizeLegacyNumbersPart(await readFile(file));
+    await workbook.xlsx.load(Uint8Array.from(bytes).buffer);
   } catch (cause) {
     throw new WorkbookInputError(source, '无法读取工作簿。请检查文件位置，确认它是可打开的 XLSX 文件。', { cause });
   }
@@ -308,11 +366,12 @@ export async function loadWorkbook<S extends WorkbookSchema>(path: string, schem
   const cases = new Map<string, WorkbookCase>();
   const disabledParents = new Set<string>();
   if (data?.name === 'data') {
-    for (const { caseId, source, values, caseCell } of readRows(data, schema.fields, issues, resolution, false, disabledParents)) {
+    for (const { caseId, caseName, source, values, caseCell } of readRows(data, schema.fields, issues, resolution, false, disabledParents)) {
       if (cases.has(caseId)) {
         issues.add(data.name, source.row, `case_id 重复。首次出现于第 ${cases.get(caseId)?.source.row} 行，请为用例使用唯一标识。`, 'case_id', caseCell);
       } else {
-        cases.set(caseId, { caseId, source, values, ...(schema.items ? { items: [] } : {}) });
+        cases.set(caseId, { caseId, ...(caseName === undefined ? {} : { caseName }), source, values,
+          ...(schema.items ? { items: [] } : {}) });
       }
     }
   } else {

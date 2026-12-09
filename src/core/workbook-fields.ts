@@ -61,6 +61,14 @@ export function isBlank(value: unknown): value is undefined | null | '' {
   return value === undefined || value === null || value === '';
 }
 
+export function assertVisibleWorkbookText(value: string): void {
+  const invisible = value.match(/[\u00A0\u200B\u200C\u200D\uFEFF]/gu);
+  if (!invisible) return;
+  const points = [...new Set(invisible)].map(character =>
+    `U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`);
+  throw new Error(`文本含不可见字符 ${points.join('、')}。请重新键入该单元格，或移除不可见字符后粘贴。`);
+}
+
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -120,6 +128,7 @@ export function parseField(input: CellInput, definition: FieldDefinition, workbo
     return null;
   }
   const value = typeof input === 'string' ? expandPlaceholders(input, options) : input;
+  if (typeof value === 'string') assertVisibleWorkbookText(value);
   switch (spec.kind) {
     case 'text':
       if (typeof value === 'string') return /^\\+__CLEAR__$/.test(value) ? value.slice(1) : value;

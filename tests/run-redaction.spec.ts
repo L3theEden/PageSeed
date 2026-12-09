@@ -101,7 +101,7 @@ test('结果未知退出 2 并留存查询线索，清理仅删除已收口的�
   expect(result.code, result.stderr).toBe(2);
   expect(result.stdout).toContain('controlled calls=1');
   expect(result.stderr).toContain(query);
-  const runs = await cli(cwd, 'runs');
+  const runs = await cli(cwd, 'runs', '--json');
   expect(runs.code).toBe(0);
   const [actual] = JSON.parse(runs.stdout);
   expect(actual).toMatchObject({ status: 'unknown', caseId: 'PROFILE_001', lookup: query });

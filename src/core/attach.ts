@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import type { Browser, CDPSession, Page } from '@playwright/test';
+import type { Environment } from './module.ts';
+import { assertAllowedOrigin } from './route.ts';
 
 export type DesktopBrowserChannel = 'chrome' | 'msedge';
 
@@ -151,6 +153,7 @@ export async function launchAttachBrowser(options: LaunchAttachOptions = {}) {
 export interface AttachOptions {
   cdpUrl: string;
   url: string;
+  environment?: Environment;
   title?: string;
   incognito?: boolean;
   openIfMissing?: boolean;
@@ -158,6 +161,7 @@ export interface AttachOptions {
   navigationTimeoutMs?: number;
   slowMo?: number;
   signal?: AbortSignal;
+  exactUrlOnly?: boolean;
 }
 
 type TargetInfo = { targetId: string; type: string; title: string; url: string; browserContextId?: string };
@@ -258,9 +262,10 @@ async function openInContext(
 }
 
 export async function connectAttachedPage(options: AttachOptions): Promise<Attachment> {
-  const { signal } = options;
+  const { environment, signal } = options;
   signal?.throwIfAborted();
   const desired = webUrl(options.url);
+  if (environment) assertAllowedOrigin(desired, environment);
   const timeoutMs = options.timeoutMs ?? 8_000;
   let browser: Browser;
   try {
@@ -290,7 +295,7 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
     const prefix = relevant.filter(target => matchesPrefix(target, desired) &&
       (!options.title || target.title.includes(options.title)));
     const exact = prefix.filter(target => webUrl(target.url).href === desired.href);
-    const matches = exact.length ? exact : prefix;
+    const matches = options.exactUrlOnly || exact.length ? exact : prefix;
     if (matches.length > 1) {
       throw new Error(`多个标签页匹配，已停止。可补充精确网址、--title 或 --incognito。\n${displayTargets(matches, contexts)}`);
     }
@@ -304,6 +309,7 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
       const anchor = windows.size === 1 ? windows.values().next().value : undefined;
       if (!anchor) throw new Error('无法确认要使用的已打开窗口。请在所需窗口中打开表单，再运行填写。');
       page = await openInContext(browser, session, contexts, anchor, desired, options.navigationTimeoutMs ?? timeoutMs, signal);
+      if (environment) assertAllowedOrigin(page.url(), environment);
       if (options.title && !(await page.title()).includes(options.title)) {
         throw new Error('新页面标题与指定条件不符，已停止填写');
       }
@@ -311,10 +317,12 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
       throw new Error(`未找到匹配的已打开标签页。请在浏览器中打开表单。\n${displayTargets(relevant, contexts)}`);
     }
     signal?.throwIfAborted();
+    if (environment) assertAllowedOrigin(page.url(), environment);
     page.setDefaultTimeout(timeoutMs);
     page.setDefaultNavigationTimeout(options.navigationTimeoutMs ?? 15_000);
     await session.detach();
     await page.bringToFront();
+    if (environment) assertAllowedOrigin(page.url(), environment);
     if (!isOrigin(page.url(), desired)) {
       throw new Error('目标页已切换到其他来源。请先在浏览器确认页面或完成登录。');
     }

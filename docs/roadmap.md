@@ -1,9 +1,10 @@
 # PageSeed 产品缺口分析、开发大纲与迭代计划（v0.1 → v1.0）
 
-版本：1.0  
+版本：1.2（已同步 `1.0.0-rc.1` 实际进展）  
 制定日期：2026-12-09  
-基线版本：PageSeed v0.1（本地 Demo 验收已完成，见 [acceptance.md](acceptance.md)）  
-目标定位：在 **macOS + Node 24+** 环境下，将 PageSeed 从“可运行 PoC”迭代为“日常顺手、可接入真实内部系统、维护成本可控”的 **v1.0 核心可用版本**。
+当前基线：PageSeed **`1.0.0-rc.1`**（提交 `67d36f5`，本地 M1–M4 已完成并验收，32 项测试通过、`npm audit --omit=dev` 0 漏洞，见 [本地里程碑验收](local-milestones.md)）  
+配套文档：[用户高感知体验缺口专项梳理](high-perception-backlog.md) · [v1.1 高感知体验增强开发规格](v1.1-ux-enhancement-spec.md)  
+目标定位：在 **macOS + Node 24+** 环境下，将 PageSeed 从 `1.0.0-rc.1` 推进至高感知打磨完成（v1.1）与真实内部系统落地验收（M5）。
 
 ---
 
@@ -102,107 +103,49 @@ v0.1 已验证“Excel 契约 → 页面模块 → Fill 人工接手 / Seed 读�
 
 ---
 
-## 三、分阶段开发计划（M1 ~ M5）
+## 三、分阶段开发计划与当前进度
 
-全周期划分为 **5 个递进里程碑**。每个里程碑均可独立验证并交付稳定版本，要求阶段收口时 `npm run check` 与 `npm test` 全部通过（保持单 worker、零重试），且文档与样例同步更新。
-
----
-
-### Milestone 1：已有浏览器复用（附着直填）、核心配置与登录闭环
-**目标**：打通“在自己已登录的普通/隐私浏览器里先打开或建好表单 → 提供网址直接填表”的核心顺手路径，同时补齐托管会话登录与高频命令行体验。
-
-- **交付任务**
-  1. **已有浏览器 / 隐私浏览器附着直填（Attach Mode，核心能力）**（新增 `src/core/attach.ts`、更新 `src/core/run.ts`、`src/core/module.ts`）
-     - **一键拉起可复用本机浏览器**：新增 `ps browser open [--incognito] [--channel chrome|msedge] [--port 9222]`，使用独立持久化目录（规避 Chrome 136+ 默认目录禁止开启远程调试端口的限制）拉起本机 Chrome/Edge，支持同时在其内打开普通窗口与隐私（无痕）窗口。
-     - **CDP 附着与跨上下文匹配**：`ps fill` 新增 `--cdp <url>`（支持环境配置默认 CDP 端点，如 `http://127.0.0.1:9222`）与 `--url <目标网址或前缀>`（以及可选 `--title <标题片段>`、`--incognito` 筛选）。通过 `chromium.connectOverCDP` 扫描该浏览器实例下全部 `BrowserContext`（同时覆盖普通窗口与无痕/隐私窗口）的全部标签页：
-       - **命中唯一标签页**：将该标签页切到前台，执行 `module.assertReady(page)` 确认表单就绪，**跳过 `module.open()` 的 `page.goto()`，直接在用户已打开/已创建的表单上执行 `fill`**；
-       - **命中 0 个标签页**：明确报错列出当前已打开的相关页；仅在用户显式指定 `--open-if-missing` 且提供了完整目标 URL 时，在已登录上下文中新建标签页打开该网址再填写；
-       - **命中多个标签页**：严格拒绝猜测第一个候选，输出全部匹配页清单（普通/隐私标识、标题、URL）提示用户补充精确 URL 或条件。
-     - **非破坏生命周期与隐私保护**：
-       - 附着模式下无论成功、失败还是 Ctrl+C 中断，**只断开 CDP 连接，绝不关闭用户的浏览器窗口或标签页**；
-       - 附着模式下**默认关闭上下文级全局 `tracing`**（防止把同一浏览器中其他个人标签页的 Cookie/DOM 录进 `trace.zip`），仅对目标标签页保留可控失败截图，必要时通过显式 `--trace` 开启并给出隐私提示。
-  2. **模块导航与就绪校验解耦**（`src/core/module.ts`、现有 `profile`/`delivery` 模块）
-     - 将 `open(page, env)` 中的“页面就绪断言”抽离为独立的 `assertReady(page)` 接口，使任意页面模块天然同时支持“新建导航填写”和“附着已有表单直填”。
-  3. **环境配置增强与自动合并**（`src/core/environment.ts`、`config/`）
-     - 未显式传 `--config` 时自动检测并合并 `config/environments.local.json`。
-     - 扩展环境配置项：`timeoutMs`、`navigationTimeoutMs`、`channel`（如 `chrome`/`msedge`）、`cdpUrl`、`proxy`、`ignoreHTTPSErrors`、`slowMo`、`role` 与 `loginDetection`（会话失效 URL/标识规则）。
-     - 支持模块声明默认数据文件路径，CLI 可省略 `--data`。
-  4. **CLI 发现、诊断与预览命令**（`src/cli.ts`、新增 `src/core/doctor.ts`）
-     - 新增 `ps list`（列出系统、环境、模块及默认模板路径）与 `ps cases --module <m> [--data <xlsx>]`（列出可用 `case_id` 与关键摘要）。
-     - 新增 `ps doctor`（检查 Node >=24、Playwright/系统浏览器、CDP 调试端口连通性、配置文件合法性、目标环境连通性与 `.auth/` 状态）。
-     - 新增 `--set field=value` 临时参数覆写（解析并写入运行快照）与 `--dry-run` 填写计划预览。
-  5. **托管会话登录与同窗连续填写**（新增 `src/core/session.ts`、更新 `src/core/run.ts`）
-     - 新增 `ps login --system <sys> --env <env>`：面向非附着场景，启动 headed 浏览器进入登录入口，人工完成 SSO/MFA 后自动保存 `storageState`（`0600` 权限）并即时校验。
-     - 增加登录态失效探测：打开业务页命中登录重定向时，立即明确提示会话过期及刷新命令，避免无意义等待控件超时。
-     - **同窗连续填写**：托管模式 `fill` 完成后支持在同一已登录窗口中直接切换下一条 `case_id`（通过简洁命令行输入下一条 `case_id` 或 Enter 退出），避免每填一条重启浏览器。
-- **验收标准**
-  - 在 macOS 上用 `ps browser open` 拉起 Chrome（分别验证**普通窗口**与**隐私窗口**），人工打开表单页后，执行 `ps fill --cdp ... --url ... --module ... --case ...` 成功原位填表，且结束后原窗口和标签页保持打开、原手填字段未被破坏；
-  - 多标签页命中同一 URL 时明确报歧义并列出候选，绝不误填；
-  - Demo 增加可选模拟登录模式，验证 `ps login` 保存会话、过期拦截提示及同窗连续填写；
-  - `ps doctor`、`ps list`、`ps cases`、`--set`、`--dry-run` 均有可复现输出；
-  - 新增 `tests/cli-session.spec.ts` 覆盖 CDP 附着（含隐私上下文）、多标签页歧义拦截、不关闭原页、配置合并与退出码。
+| 阶段 | 状态 | 说明与文档 |
+| --- | --- | --- |
+| **M1 ~ M4（v1.0 本地基线）** | **已完成（`1.0.0-rc.1`）** | 详见 [本地里程碑验收](local-milestones.md)（32/32 测试通过、0 审计漏洞） |
+| **v1.1（高感知体验增强）** | **本地候选版通过，飞书导出待样例** | `1.1.0-rc.1` 已完成 A/B/C 代码与本地回归，WPS 和 Numbers 原生样本已核验。[开发规格](v1.1-ux-enhancement-spec.md) · [v1.1 验收](v1.1-acceptance.md) |
+| **M5（真实内部系统试点）** | **待外部输入启动** | 待真实测试环境 URL、账号登录与双业务页面就绪后启动 |
 
 ---
 
-### Milestone 2：Excel 数据契约 v2 与模板全生命周期
-**目标**：提升业务人员维护 Excel 的容错与舒适度，打通复杂企业表单的数据建模能力。
+### Milestone 1 ~ 4（已在 `1.0.0-rc.1` 完成）
 
-- **交付任务**
-  1. **强类型 Schema 与全表中文错误汇总**（`src/core/workbook.ts`）
-     - 引入 TypeScript 泛型推导（`TypedWorkbookCase<S>`），移除页面模块中的手写类型收窄样板代码。
-     - 升级字段定义对象形态（向下兼容现有简写）：支持 `kind`、`label`、`description`、`requiredForSeed`、`clearable`、`sensitive`、`enum` 选项与中文 `aliases`。
-     - 将校验从“遇错即停”改为**全表错误收集**：一次性列出所有 Sheet、行、字段、单元格坐标的中文错误与修复建议。
-  2. **复杂数据能力与现实容错**（`src/core/workbook.ts`）
-     - 实现 `enum` 字段校验与别名归一化（`validate` 阶段提前拦截非法枚举）。
-     - 实现 `items` 一对多明细表解析：按 `case_id` 关联主表，校验 `line_no` 唯一性与排序，拒绝孤立明细行。
-     - 实现受控占位符：`{{run.id}}`、`{{today}}`、`{{today+Nd}}` / `{{today-Nd}}`（按环境时区计算纯日期），将实际解析值完整记录到运行快照。
-     - 增加 `file`（路径存在性校验）与 `multi`（多选分隔约定）字段类型；支持可选 `enabled` 列控制行是否参与校验/批量执行；明确优化 `RichText` / `Hyperlink` 的报错引导或受控纯文本策略（同时严守公式、错误值、数字型前导零零容忍）。
-  3. **模板自动生成与升级检查**（新增 `src/core/template.ts`）
-     - 新增 `ps template init --module <m> --out <path>`：按 `schema.ts` 自动生成带规范 `meta`、预设 `@` 文本列格式、日期格式、枚举下拉数据验证、冻结首行及自动生成中文 `help` Sheet 的 `.xlsx`。
-     - 新增 `ps template check --module <m> --data <path>`：对比现有工作簿与最新 schema 的版本及列差异，输出非破坏性升级指引。
-- **验收标准**
-  - 使用 `ps template init` 重新生成现有模块及新增明细模块的工作簿并全部通过 `validate` / `fill`；
-  - `tests/workbook.spec.ts` 覆盖全表多错误汇总、`enum` 别名、`items` 关联与异常、受控占位符、`enabled` 行及兼容性测试。
+> 以下 M1–M4 原计划能力均已在 `1.0.0-rc.1` 落地并经本机 Chrome 与 Node 24/26 实测验收，保留条目作为能力基线索引；本阶段遗留的高感知增量项已统一收敛至下方 **v1.1 阶段**。
+
+#### Milestone 1（已完成）：已有浏览器复用（附着直填）、核心配置与登录闭环
+- 已交付：`ps browser open`（独立目录隔离 Chrome 136+ 限制）、`connectAttachedPage`（CDP 附着普通与隐私窗口、反歧义匹配、非破坏断开、默认关闭跨页 trace）、`assertReady` 解耦、`environments.local.json` 自动合并与代理/证书/超时/通道扩展、`ps list`/`cases`/`doctor`、`--set`/`--dry-run`、`ps login`（`0600` 权限+复验）与托管同窗连续填写。
+
+#### Milestone 2（已完成）：Excel 数据契约 v2 与模板全生命周期
+- 已交付：`TypedWorkbookCase<S>` 泛型强类型、全表中文多错误汇总、`enum`（别名归一化）、`multi`、`file`、`items` 一对多明细、`enabled=FALSE` 草稿行、`{{run.id}}`/`{{today±Nd}}` 占位符、`ps template init`（`@` 文本格式、命名区域下拉校验、`help` 页）与 `ps template check`。
+
+#### Milestone 3（已完成）：模块接口增强、造数台账与控件辅助库
+- 已交付：`readValues` 填前/填后对比、`delivery` 造数与带动态明细的 `order` 模块、顺序批量 `seed` 与短链路 `seed --scenario`、`ps runs`/`inspect`/`clean`（`validate` 默认不落盘）、`src/core/controls/form.ts` 基础控件原语。
+
+#### Milestone 4（已完成）：安全脱敏、接入脚手架与工程加固
+- 已交付：字段级 `sensitive` 全链路脱敏（stdout、`run.json`、错误、对比、`cases`）、`ps export-bundle`、`ps scaffold system|module` 原子化脚手架、`exceljs` 传递依赖覆盖使 `npm audit --omit=dev` 达 0 漏洞，32 项自动化测试通过。
 
 ---
 
-### Milestone 3：模块接口增强、造数台账与控件辅助库
-**目标**：完善复杂业务交互沉淀与可追踪的造数体验，支撑多模块组合场景。
+### v1.1 阶段：高感知体验增强与安全防呆
+**目标**：基于 `1.0.0-rc.1` 精准补齐用户日常高频感知的 16 项缺口与 Attach 域名防呆短板（完整接口、CLI 契约与验收标准见 [v1.1 开发规格](v1.1-ux-enhancement-spec.md)）。
 
-- **交付任务**
-  1. **页面模块契约升级**（`src/core/module.ts`、`src/core/run.ts`）
-     - 在 M1 已拆分 `assertReady(page)` 的基础上，增加可选 `readValues(page)` 与带参 `open(page, env, params?)`（适配编辑页/关联详情页），进一步打通“已创建表单原位核对与填写”。
-     - Fill 完成后在终端与 `run.json` 输出清晰的字段对照摘要（字段 | 输入动作 | 填后实值 | 联动变化）。
-  2. **批量造数、短链路 Scenario 与运行台账**（`src/core/run.ts`、新增 `src/core/ledger.ts`、`src/systems/registry.ts`）
-     - 补齐 `delivery` 模块的 `seed` 实现；支持 `--case A,B,C` 或 `--all` 顺序批量 `seed`（单 worker、零重试、单条结果独立记录）。
-     - 支持轻量化 TypeScript `Scenario` 显式注册，CLI 提供 `ps seed --scenario <name>` 运行跨模块造数链路（如“创建档案 → 传 ID 创建配送”）。
-     - 新增 `ps runs`（列表查看历史运行状态、创建 ID、待确认项）、`ps inspect <runId>`（查看详情与关联查询线索）、`ps clean`（清理过期运行目录）；`validate` 默认不再创建 `output/runs/` 目录（仅在 `--record` 时落盘）。
-  3. **企业高频控件薄辅助库与增强 Demo**（新增 `src/core/controls/`、`demo/`）
-     - 基于真实重复需求提取轻量 helper：严格唯一性定位（多匹配输出歧义清单）、异步选项等待、级联清空追踪（从 `delivery/page.ts` 抽取复用）、弹窗/抽屉作用域定位、明细表增删行操作。
-     - 在 `demo/` 新增一个带 `items` 明细行的最小表单页面（如 `order` 申请单）及对应模块，完整验证明细表、枚举别名、占位符与控件 helper。
-- **验收标准**
-  - `profile`、`delivery`、`order` 三个模块均通过 Fill / Seed / E2E 回归；
-  - `ps seed --scenario` 与批量 `seed` 端到端通过；`ps runs` / `ps inspect` 能清晰追踪成功与待确认记录。
-
----
-
-### Milestone 4：安全脱敏、接入脚手架与工程加固
-**目标**：确保运行产物可安全外发排障，降低人工与 Agent 接入新系统/新模块的边际成本。
-
-- **交付任务**
-  1. **敏感数据脱敏与诊断打包**（新增 `src/core/redact.ts`、`src/core/run.ts`）
-     - 对 schema 中声明 `sensitive: true` 的字段，在终端日志与 `run.json` 快照中自动掩码，仅在浏览器填写控件时使用原值。
-     - 新增 `ps export-bundle <runId>`：生成脱敏后的诊断包（含脱敏 `run.json`、截图及人工核查 trace 提示清单），并记录当前代码版本/模板版本。
-  2. **脚手架与 Agent 协作规范同步**（新增 `src/core/scaffold.ts`、`AGENTS.md`、`docs/internal-adapter.md`）
-     - 新增 `ps scaffold system <name>` 与 `ps scaffold module <system> <module>`，一键生成目录、规范 `AGENTS.md` / `README.md`、`schema.ts`、`page.ts`、测试骨架与初始 `.xlsx` 模板。
-     - 同步更新根 `AGENTS.md` 与 `docs/internal-adapter.md`，将 `doctor` / `login` / `template` / `scaffold` 纳入标准接入流程。
-  3. **依赖安全与核心测试补齐**
-     - 复核并处置 `exceljs@4.4.0` 的 5 项中危传递依赖告警（评估隔离策略或受控替换方案，确保 `npm audit --omit=dev` 清晰可控）。
-     - 补全 `environment.ts`、`cli.ts`、`run.ts`、`template.ts`、`redact.ts` 的自动化测试。
-- **验收标准**
-  - 使用 `ps scaffold` 新建临时模块可在 5 分钟内走通 `template init → validate → fill`；
-  - 敏感字段在所有文本日志与 `run.json` 中无明文残留；
-  - 全量 `npm run check`、`npm test` 通过，安全审计状态形成明确记录。
+- **v1.1-A（P0 安全与极简直填）**
+  1. **Attach 域名防呆护栏**：新增 `allowedOrigins` / `blockedOrigins`（支持全局黑名单），严防误附着并写入生产环境。
+  2. **按 `--url` 自动反推系统 / 环境 / 模块**：模块声明 `urlPatterns`，贴网址即可免敲 `--system`/`--env`/`--module`/`--data`。
+  3. **覆盖保护与局部重填**：利用现有 `readValues` 实现 `--only-empty`，新增 `--only`/`--skip`、失败剩余字段续填命令与 macOS 截图一键打开提示。
+  4. **日常快捷与可读性**：全局 `pageseed` 命令（`package.json` `bin`）、macOS 剪贴板 `--url-clip`/`--copy-id`、终端紧凑摘要表（保留 `--json`）。
+- **v1.1-B（P1 视觉反馈、反向采值与快捷复跑）**
+  1. **页面内无侵入临时高亮与轻摘要浮层**（`--no-highlight` 可关，敏感运行仅显计数）。
+  2. **页面反向采值（`ps capture`）**：从手工填好的页面一键生成或非破坏性追加规范 Excel 用例行。
+  3. **快捷复跑（`ps last`）**：复用上次非敏感路由上下文快速切换用例重跑。
+- **v1.1-C（P1/P2 Excel 现实细节与企业控件增强）**
+  1. **Excel 细节**：零宽字符/NBSP 不可见空白检测、可选 `case_name` 中文说明列、WPS/Numbers/飞书导出 `.xlsx` 兼容性实测。
+  2. **企业控件辅助**：`textValue` 格式化输入归一化校验（金额千分位/货币符）、表单前端校验红字扫描、原生 `alert`/`confirm` 弹窗监听、全局 Loading 与 Tab 切换 helper。
 
 ---
 

@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { dialogControl, ensureDetailRow, removeDetailRow, textValue, unique } from '../../../../core/controls/form.ts';
+import { dialogControl, ensureDetailRow, removeDetailRow, textValue, unique, visibleAlerts } from '../../../../core/controls/form.ts';
 import { navigate } from '../../../../core/environment.ts';
 import type { Environment, PageModule, Progress } from '../../../../core/module.ts';
 import { assertSeedInput } from '../../../../core/workbook.ts';
@@ -37,21 +37,26 @@ async function fillOrder(page: Page, data: OrderCase, progress: Progress) {
   for (const key of ['request_code', 'needed_on', 'instructions'] as const) {
     const value = data.values[key];
     if (value === undefined) continue;
-    progress(`order.fill.${key}`);
+    progress(`order.fill.${key}`, undefined, { field: key, stage: 'started' });
     await textValue(order.getByTestId(key), value);
+    progress(`order.fill.${key}`, undefined, { field: key, stage: 'verified' });
   }
   if (data.values.priority !== undefined) {
-    progress('order.fill.priority');
+    progress('order.fill.priority', undefined, { field: 'priority', stage: 'started' });
     const select = await unique(order.getByTestId('priority'));
     await select.selectOption(data.values.priority);
     await expect(select).toHaveValue(data.values.priority);
+    progress('order.fill.priority', undefined, { field: 'priority', stage: 'verified' });
   }
   for (const item of data.items ?? []) {
     progress('order.fill.item', { lineNo: item.lineNo, source: item.source });
     const line = await lineForm(order, item.lineNo);
     for (const key of ['sku', 'quantity'] as const) {
       const value = item.values[key];
-      if (value !== undefined) await textValue(line.getByTestId(key), value);
+      if (value === undefined) continue;
+      progress('order.fill.itemField', undefined, { field: key, lineNo: item.lineNo, stage: 'started' });
+      await textValue(line.getByTestId(key), value);
+      progress('order.fill.itemField', undefined, { field: key, lineNo: item.lineNo, stage: 'verified' });
     }
   }
 }
@@ -79,6 +84,7 @@ async function readOrder(page: Page) {
 export const orderModule = {
   schema: orderSchema,
   dataFile: 'data/order.xlsx',
+  urlPatterns: ['/order/new'],
   autoSaveNotice: '订单在点击 Save order 后才写入。明细按行号更新，原有其他行保持原位。',
   async open(page: Page, environment: Environment, params?: Readonly<Record<string, string>>) {
     const url = new URL('/order/new', environment.baseUrl);
@@ -90,6 +96,8 @@ export const orderModule = {
   },
   fill: fillOrder,
   readValues: readOrder,
+  fieldLocator: (page, field, lineNo) => (lineNo === undefined ? form(page) : detailLine(form(page), lineNo)).getByTestId(field),
+  readValidationErrors: page => visibleAlerts(form(page)),
   async seed(page, data, progress) {
     assertSeedInput(data, orderSchema);
     if (!data.items?.length) throw new Error('订单 Seed 需要至少一条工作簿明细');

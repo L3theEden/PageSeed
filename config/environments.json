@@ -6,7 +6,7 @@
       "manualLogin": false
     },
     "auth": {
-      "baseUrl": "http://127.0.0.1:4173",
+      "baseUrl": "http://127.0.0.1:4174",
       "timeZone": "Asia/Shanghai",
       "loginUrl": "/login",
       "loginCheckUrl": "/profile/new",

@@ -11,6 +11,8 @@ interface RunRecord {
   status: string;
   module: string;
   requestedCase: string;
+  caseName?: string;
+  data?: { caseName?: string };
   outcome?: { businessId?: string; lookup?: string };
   redaction?: { applied: boolean; sensitive: boolean };
   evidence?: string[];
@@ -35,11 +37,13 @@ export async function inspectRun(runId: string): Promise<RunRecord> {
 }
 
 export async function listRuns() {
-  const results = [];
+  const results: { runId: string; status: string; module?: string; caseId?: string; caseName?: string;
+    businessId?: string; lookup?: string }[] = [];
   for (const id of await paths()) {
     try {
-      const { runId, module, status, requestedCase, outcome } = await inspectRun(id);
-      results.push({ runId, module, status, caseId: requestedCase, businessId: outcome?.businessId, lookup: outcome?.lookup });
+      const { runId, module, status, requestedCase, caseName, data, outcome } = await inspectRun(id);
+      results.push({ runId, module, status, caseId: requestedCase, caseName: caseName ?? data?.caseName,
+        businessId: outcome?.businessId, lookup: outcome?.lookup });
     } catch {
       results.push({ runId: id, status: '记录不可读' });
     }

@@ -1,5 +1,7 @@
 import { expect } from '@playwright/test';
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+
+type ValueNormalizer = (displayed: string) => string;
 
 export async function unique(control: Locator, timeMs = 4000) {
   try {
@@ -12,10 +14,56 @@ export async function unique(control: Locator, timeMs = 4000) {
   return control;
 }
 
-export async function textValue(control: Locator, value: string | number | null, timeMs = 4000) {
+export async function textValue(control: Locator, value: string | number | null,
+  timeout: number | ValueNormalizer = 4000, normalizer?: ValueNormalizer,
+) {
+  const timeMs = typeof timeout === 'number' ? timeout : 4000;
+  const normalize = typeof timeout === 'function' ? timeout : normalizer;
   const expected = value == null ? '' : String(value);
-  await (await unique(control, timeMs)).fill(expected, { timeout: timeMs });
-  await expect(control).toHaveValue(expected, { timeout: timeMs });
+  const target = await unique(control, timeMs);
+  await target.fill(expected, { timeout: timeMs });
+  if (!normalize) {
+    await expect(target).toHaveValue(expected, { timeout: timeMs });
+    return;
+  }
+  await target.blur({ timeout: timeMs });
+  await expect.poll(async () => normalize(await target.inputValue({ timeout: timeMs })), { timeout: timeMs })
+    .toBe(normalize(expected));
+}
+
+export function normalizeSpaces(displayed: string): string {
+  return displayed.trim().replace(/\s+/gu, ' ');
+}
+
+export function normalizeMoney(displayed: string): string {
+  const trimmed = normalizeSpaces(displayed);
+  const stripped = trimmed.replace(/^([+-]?)\s*\p{Sc}\s*/u, '$1').replace(/\s*\p{Sc}$/u, '');
+  const amount = /^([+-]?)(\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?: \d{3})+)(?:\.(\d+))?$/u.exec(stripped);
+  if (!amount) return trimmed;
+  const whole = amount[2]!.replace(/[, ]/gu, '').replace(/^0+(?=\d)/u, '');
+  const fraction = (amount[3] ?? '').replace(/0+$/u, '');
+  const sign = amount[1] === '-' && (whole !== '0' || fraction) ? '-' : '';
+  return `${sign}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
+export async function visibleAlerts(container: Page | Locator,
+  selector = '[role="alert"], [aria-live="assertive"]',
+): Promise<string[]> {
+  const texts = await container.locator(selector).filter({ visible: true }).allInnerTexts();
+  return [...new Set(texts.map(text => text.trim()).filter(Boolean))];
+}
+
+export async function waitForSettled(page: Page, loadingLocator: Locator, timeoutMs = 4000) {
+  const deadline = performance.now() + timeoutMs;
+  await page.waitForLoadState('domcontentloaded', { timeout: timeoutMs });
+  await expect(loadingLocator.filter({ visible: true })).toHaveCount(0,
+    { timeout: Math.max(1, deadline - performance.now()) });
+}
+
+export async function switchTab(container: Page | Locator, tabName: string, timeoutMs = 4000) {
+  const tab = await unique(container.getByRole('tab', { name: tabName, exact: true }), timeoutMs);
+  await tab.click({ timeout: timeoutMs });
+  await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: timeoutMs });
 }
 
 export async function chooseAsync(
