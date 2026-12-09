@@ -11,7 +11,7 @@ PageSeed 保持**纯 CLI** 控制面，不自建 TUI 或 Web 管理后台：表�
 
 | 层级 | 目录 | 定位与职责 |
 | --- | --- | --- |
-| **L0 · 引擎内核** | `src/cli.ts`、`src/core/` | 系统无关的 CLI、Excel 契约与模板、CDP 附着、域名护栏、脱敏台账、脚手架与控件原语 |
+| **L0 · 引擎内核** | `src/cli.ts`、`src/cli/`、`src/core/` | 系统无关的 CLI、Excel 契约与模板、CDP 附着、域名护栏、脱敏台账、脚手架与控件原语 |
 | **L1 · 系统适配** | `src/systems/<system>/`、`config/` | 各业务系统的强类型页面模块与环境配置；其中 `demo/` 与 `src/systems/demo/` 为 **L1-Ref 内置参考靶场**，仅用于演示与引擎回归 |
 | **L2 · 数据与运行态** | `data/`、`.auth/`、`output/` | 业务 Excel 工作簿、本机 `*.local.*` 覆写、认证状态与运行台账（敏感数据仅存本机） |
 | **L3 · 文档与测试** | `docs/`、`tests/` | 核心产品/使用/接入文档与 Playwright 回归套件（历史过程文档归档于 `docs/archive/`） |
@@ -49,6 +49,7 @@ pageseed last --case <另一case_id>                # 复用上次非敏感路�
 ```bash
 pageseed template init --module <模块> --out output/template.xlsx
 pageseed template check --module <模块> --data output/template.xlsx
+pageseed template upgrade --module <模块> --from data/old.local.xlsx --out output/upgraded.xlsx
 pageseed validate --module <模块> --case <case_id>
 pageseed capture --url <已手填表单网址> --case <新case_id> --out output/captured.xlsx
 ```
@@ -61,7 +62,7 @@ Seed 通过页面提交并按业务 ID 真实读回，退出码 `0` 表示读回
 pageseed seed --module <模块> --case <case_id> --copy-id
 pageseed seed --module <模块> --all
 pageseed seed --scenario <场景>
-pageseed runs
+pageseed runs --status unknown --limit 10
 pageseed inspect <run_id>
 pageseed export-bundle <run_id>
 ```
@@ -87,12 +88,22 @@ npm run ps -- fill --module profile --case PROFILE_001
 
 ---
 
-## 文档导航与回归命令
+## 接入新页面与回归
+
+调试浏览器打开目标表单后，可用 `probe` 查看控件结构，再用脚手架生成模块：
+
+```bash
+pageseed probe --url http://127.0.0.1:4173/order/new --cdp http://127.0.0.1:9222 --json
+pageseed scaffold system <系统>
+pageseed scaffold module <系统> <模块>
+```
+
+注册多个系统后，离线命令需要明确指定 `--system` 或配置 `_defaults.defaultSystem`。附着命令继续从授权网址识别环境。
 
 - **产品与分级**：[产品定义与系统化分级](docs/product-definition.md)
 - **业务与 QA 使用**：[日常使用指南](docs/daily-use.md)（托管 `ps login`、附着直填、Excel 契约与台账排查）
 - **开发与 Agent 接入**：[内部系统接入与 Agent 极速适配指南](docs/internal-adapter.md)（环境配置、`ps scaffold`、Level 1→3 适配与提效工程抓手）
-- **下一阶段开发计划**：[下一阶段架构重构与提效开发计划](docs/next-phase-plan.md)（内核拆分、`ps probe` 探针与控件原语扩展）
+- **开发计划与验收**：[下一阶段架构重构与提效开发计划](docs/next-phase-plan.md)
 - **开发规范与项目 Skills**：[AGENTS.md](AGENTS.md) · `.agents/skills/`（`pageseed-onboarding` / `pageseed-workbook` / `pageseed-dev`）
 - **历史研发与验收归档**：[docs/archive/](docs/archive/)（包含早期路线图与 v0.1 / v1.0 / v1.1 本地验收记录）
 

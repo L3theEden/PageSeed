@@ -67,11 +67,10 @@ function matchesPath(pathname: string, pattern: string): boolean {
   });
 }
 
-export function resolveByUrl(
+export function resolveEnvironmentByUrl(
   value: string | URL,
   environments: Environments,
-  systems: Systems,
-  explicit: ExplicitRoute = {},
+  explicit: Pick<ExplicitRoute, 'system' | 'env'> = {},
 ) {
   const url = httpUrl(value, '目标网址');
   if (environments[globalBlocklist]?.includes(url.origin)) blocked(url.origin);
@@ -95,6 +94,17 @@ export function resolveByUrl(
     throw new Error(`目标来源 ${url.origin} 未匹配已配置环境的 baseUrl / allowedOrigins`);
   }
   assertAllowedOrigin(url, selection.environment);
+  return selection;
+}
+
+export function resolveByUrl(
+  value: string | URL,
+  environments: Environments,
+  systems: Systems,
+  explicit: ExplicitRoute = {},
+) {
+  const url = httpUrl(value, '目标网址');
+  const selection = resolveEnvironmentByUrl(url, environments, explicit);
   const available = systems.get(selection.system);
   if (!available) throw new Error(`系统 ${selection.system} 尚未注册，请检查模块注册表`);
   const modules = [...available].filter(([id, pageModule]) => explicit.module !== undefined

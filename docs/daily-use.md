@@ -8,6 +8,8 @@
 
 需要从其他目录运行时，在项目根目录执行 `npm link`，之后可用 `pageseed` 替代 `npm run ps --`。显式传入的相对工作簿、配置或输出路径按命令调用目录解析，默认样例和配置来自项目目录。
 
+注册多个系统后，`cases`、托管 `fill` 等命令需要 `--system` 或本机配置中的 `_defaults.defaultSystem`。当所选系统有多个环境时，用 `--env` 或设置 `_defaults.defaultEnv`。已授权的表单网址仍可用于自动选路。
+
 ```bash
 npm run ps -- list
 npm run ps -- doctor --system demo --env local
@@ -48,7 +50,7 @@ pageseed fill --url-clip --case PROFILE_002 --only employee_code,start_date
 pageseed last --case PROFILE_001 --dry-run
 ```
 
-`--only-empty` 保护主表已有实值，数字 `0` 和布尔 `false` 算已填写。`--only` 只填写指定的主表字段，排除明细行。`--skip` 跳过指定的主表字段，其他数据按原规则处理。对会触发联动的字段，仍需按模块说明准备配套值。填写后会在页内短暂标记改动并显示计数，可以用 `--no-highlight` 关闭。原生 `alert` 会确认并记录，`confirm` 和 `prompt` 会取消并记录，供人工核对。
+`--only-empty` 保护主表和明细行已有实值，数字 `0` 和布尔 `false` 算已填写。明细用 `line_no` 匹配，并在填前填后对照中标记受保护的单元格。`--only` 只填写指定的主表字段，排除明细行。`--skip` 跳过指定的主表字段，其他数据按原规则处理。对会触发联动的字段，仍需按模块说明准备配套值。填写后会在页内短暂标记改动并显示计数，可以用 `--no-highlight` 关闭。原生 `alert` 会确认并记录，`confirm` 和 `prompt` 会取消并记录，供人工核对。
 
 保护和筛选发生在浏览器写入前。Fill 失败后参考已验证、出错和未填写的字段。附着时原页仍保留，核对后可运行输出的 `--only` 续填命令。托管模式重新运行会打开另一张表单，先确认表单实际状态。`last` 复用精确网址和路由，临时覆写、筛选和导航参数需要重新指定。场景造数、带标题或导航参数的调用，以及带查询参数的附着网址不进入快捷复跑。
 
@@ -74,11 +76,12 @@ pageseed last --case PROFILE_001 --dry-run
 ```bash
 npm run ps -- template init --module order --out output/my-order.xlsx
 npm run ps -- template check --module order --data output/my-order.xlsx
+npm run ps -- template upgrade --module order --from data/old-order.local.xlsx --out output/upgraded-order.xlsx
 npm run ps -- validate --module profile --case PROFILE_001
 npm run ps -- fill --module profile --case PROFILE_002 --set allowance=0 --set active=false --dry-run
 ```
 
-生成的模板需按 `help` 页填写，再执行 `validate`。模板升级先生成副本再按字段键迁移，已有文件会被保留。`--set` 只影响当前运行。`--dry-run` 与 `validate` 可离线预览，按需用 `--record` 记录。
+生成的模板需按 `help` 页填写，再执行 `validate`。`template upgrade` 按字段键迁移到新工作簿，保留用例编号、说明、草稿状态与文本前导零，新增列留空，废弃列的原值保存在新版 `help` 页。源文件与已有输出均保持原样。`--set` 只影响当前运行。`--dry-run` 与 `validate` 可离线预览，按需用 `--record` 记录。
 
 现有表单可单向采集为数据。`--out` 新建模板，`--append` 在兼容工作簿中追加唯一用例。默认采集到 `output/captures/`。标记为敏感的字段会跳过，空白字段留空，原浏览器与原表单保持打开。
 
@@ -95,6 +98,7 @@ npm run ps -- seed --module order --case ORDER_001,ORDER_002
 npm run ps -- seed --module order --all
 npm run ps -- seed --scenario profile-delivery
 npm run ps -- runs
+npm run ps -- runs --system demo --module order --status unknown --limit 10
 npm run ps -- inspect <run_id>
 npm run ps -- export-bundle <run_id>
 npm run ps -- clean --older-than-days 30

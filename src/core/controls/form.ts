@@ -1,18 +1,11 @@
 import { expect } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
+import type { Frame, FrameLocator, Locator, Page } from '@playwright/test';
+import { unique } from './locator.ts';
+
+export { unique } from './locator.ts';
+export { chooseCascade, choosePortalOption } from './select.ts';
 
 type ValueNormalizer = (displayed: string) => string;
-
-export async function unique(control: Locator, timeMs = 4000) {
-  try {
-    await expect(control).toHaveCount(1, { timeout: timeMs });
-  } catch (error) {
-    const count = await control.count();
-    if (count > 1) throw new Error(`控件定位命中 ${count} 项，请收窄定位范围 ${control}`);
-    throw error;
-  }
-  return control;
-}
 
 export async function textValue(control: Locator, value: string | number | null,
   timeout: number | ValueNormalizer = 4000, normalizer?: ValueNormalizer,
@@ -66,6 +59,33 @@ export async function switchTab(container: Page | Locator, tabName: string, time
   await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: timeoutMs });
 }
 
+async function setSwitch(target: Locator, value: boolean, timeoutMs: number) {
+  if (await target.isChecked({ timeout: timeoutMs }) !== value) await target.click({ timeout: timeoutMs });
+  await expect(target).toBeChecked({ checked: value, timeout: timeoutMs });
+}
+
+export async function switchValue(control: Locator, value: boolean, timeoutMs = 4000) {
+  await setSwitch(await unique(control, timeoutMs), value, timeoutMs);
+}
+
+export async function checkboxGroupValue(group: Locator, choices: { options: readonly string[]; selected: readonly string[] },
+  timeoutMs = 4000,
+) {
+  const { options, selected } = choices;
+  const allowed = new Set(options);
+  const wanted = new Set(selected);
+  if (allowed.size !== options.length || wanted.size !== selected.length || selected.some(name => !allowed.has(name))) {
+    throw new Error('复选组的选项和选中名称应分别唯一，且选中项必须属于该组的可选项。');
+  }
+  const scope = await unique(group, timeoutMs);
+  const controls = await Promise.all(options.map(async name => ({
+    control: await unique(scope.getByRole('checkbox', { name, exact: true }), timeoutMs),
+    value: wanted.has(name),
+  })));
+  for (const { control, value } of controls) await setSwitch(control, value, timeoutMs);
+  for (const { control, value } of controls) await expect(control).toBeChecked({ checked: value, timeout: timeoutMs });
+}
+
 export async function chooseAsync(
   button: Locator, option: Locator, selected: string, timeMs = 4000,
 ) {
@@ -81,6 +101,21 @@ export async function clearedValue(control: Locator, timeMs = 4000) {
 
 export function dialogControl(container: Locator, name: string) {
   return unique(container.getByRole('dialog', { name, exact: true }));
+}
+
+export function drawerControl(container: Page | Locator | Frame | FrameLocator, name: string, timeMs = 4000) {
+  return unique(container.getByRole('dialog', { name, exact: true }).filter({ visible: true }), timeMs);
+}
+
+export async function inFrame(frame: Locator, timeMs = 4000): Promise<FrameLocator> {
+  const target = await unique(frame.filter({ visible: true }), timeMs);
+  const scope = target.contentFrame();
+  const origin = await scope.locator(':root').evaluate(element => element.ownerDocument.defaultView?.origin,
+    undefined, { timeout: timeMs });
+  if (origin === 'null' || origin !== new URL(frame.page().url()).origin) {
+    throw new Error('iframe 与目标页来源不同，无法通过该控件辅助函数填写。');
+  }
+  return scope;
 }
 
 export async function ensureDetailRow(row: Locator, insert: () => Promise<void>) {

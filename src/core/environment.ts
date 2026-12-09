@@ -7,9 +7,15 @@ import { globalBlocklist, parseOriginList } from './route.ts';
 
 type RecordValue = Record<string, unknown>;
 type RawEnvironments = Record<string, Record<string, RecordValue>>;
-type Settings = { environments: RawEnvironments; blockedOrigins: readonly string[] };
+interface EnvironmentDefaults {
+  defaultSystem?: string;
+  defaultEnv?: string;
+}
+type Settings = { environments: RawEnvironments; blockedOrigins: readonly string[]; defaults: EnvironmentDefaults };
+export const environmentDefaults = Symbol('environment defaults');
 export type Environments = Record<string, Record<string, Environment>> & {
   readonly [globalBlocklist]?: readonly string[];
+  readonly [environmentDefaults]?: EnvironmentDefaults;
 };
 
 const baseFile = 'config/environments.json';
@@ -31,12 +37,18 @@ function origins(value: unknown, field: string): readonly string[] | undefined {
   return value === undefined ? undefined : parseOriginList(value, field);
 }
 
+function defaultName(value: unknown, field: string): string | undefined {
+  if (value === undefined) return;
+  if (typeof value !== 'string' || !safeName.test(value)) throw new Error(`${field} 应为有效名称`);
+  return value;
+}
+
 async function readSettings(file: string, options: { optional?: boolean; defaultsOnly?: boolean } = {}): Promise<Settings> {
   let input: string;
   try {
     input = await readFile(file, 'utf8');
   } catch (error) {
-    if (options.optional && isMissing(error)) return { environments: {}, blockedOrigins: [] };
+    if (options.optional && isMissing(error)) return { environments: {}, blockedOrigins: [], defaults: {} };
     throw new Error(`无法读取环境配置 ${file}`, { cause: error });
   }
   let content: unknown;
@@ -46,11 +58,16 @@ async function readSettings(file: string, options: { optional?: boolean; default
     throw new Error(`${file} 包含无效 JSON`, { cause: error });
   }
   const { _defaults, ...systems } = record(content, file);
-  const defaults = _defaults === undefined ? {} : record(_defaults, `${file} / _defaults`);
-  const unknownDefault = Object.keys(defaults).find(key => key !== 'blockedOrigins');
+  const rawDefaults = _defaults === undefined ? {} : record(_defaults, `${file} / _defaults`);
+  const unknownDefault = Object.keys(rawDefaults).find(key => !['blockedOrigins', 'defaultSystem', 'defaultEnv'].includes(key));
   if (unknownDefault) throw new Error(`${file} / _defaults 包含未知配置字段 ${unknownDefault}`);
-  const blockedOrigins = origins(defaults.blockedOrigins, `${file} / _defaults.blockedOrigins`) ?? [];
-  if (options.defaultsOnly) return { environments: {}, blockedOrigins };
+  const blockedOrigins = origins(rawDefaults.blockedOrigins, `${file} / _defaults.blockedOrigins`) ?? [];
+  const defaults: EnvironmentDefaults = {};
+  const defaultSystem = defaultName(rawDefaults.defaultSystem, `${file} / _defaults.defaultSystem`);
+  const defaultEnv = defaultName(rawDefaults.defaultEnv, `${file} / _defaults.defaultEnv`);
+  if (defaultSystem !== undefined) defaults.defaultSystem = defaultSystem;
+  if (defaultEnv !== undefined) defaults.defaultEnv = defaultEnv;
+  if (options.defaultsOnly) return { environments: {}, blockedOrigins, defaults };
   const environments = Object.fromEntries(Object.entries(systems).map(([system, environments]) => {
     if (!safeName.test(system)) throw new Error(`${file} 的系统名无效`);
     return [system, Object.fromEntries(Object.entries(record(environments, `${file} / ${system}`)).map(([name, value]) => {
@@ -58,7 +75,16 @@ async function readSettings(file: string, options: { optional?: boolean; default
       return [name, record(value, `${file} / ${system}/${name}`)];
     }))];
   }));
-  return { environments, blockedOrigins };
+  return { environments, blockedOrigins, defaults };
+}
+
+export async function loadEnvironmentDefaults(file?: string): Promise<EnvironmentDefaults> {
+  if (file !== undefined) return (await readSettings(file, { defaultsOnly: true })).defaults;
+  const [primary, local] = await Promise.all([
+    readSettings(baseFile, { optional: true, defaultsOnly: true }),
+    readSettings(localFile, { optional: true, defaultsOnly: true }),
+  ]);
+  return { ...primary.defaults, ...local.defaults };
 }
 
 function ownEntry<T>(source: Record<string, T>, key: string): T | undefined {
@@ -198,6 +224,16 @@ export function defaultStatePath(system: string, name: string): string {
   return join('.auth', system, `${name}.json`);
 }
 
+export function environmentSnippet(system: string, name: string, baseUrl: string, timeZone: string, port: number) {
+  if (!safeName.test(system) || !safeName.test(name)) throw new Error('系统名或环境名无效');
+  if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error('--port 必须在 1024 至 65535 之间');
+  const url = new URL(validUrl(baseUrl, '--base-url'));
+  if (url.search || url.hash) throw new Error('--base-url 应填写不含查询参数和锚点的环境网址');
+  const template = { baseUrl: url.href, timeZone, cdpUrl: `http://127.0.0.1:${port}` };
+  parseEnvironment(template, `${system}/${name}`, []);
+  return { [system]: { [name]: template } };
+}
+
 export async function loadEnvironments(configFile?: string): Promise<Environments> {
   const explicit = configFile !== undefined;
   const [primary, local, selected] = await Promise.all([
@@ -228,15 +264,36 @@ export async function loadEnvironments(configFile?: string): Promise<Environment
     }));
     return [system, Object.fromEntries(environments)];
   })));
-  return Object.assign(loaded, { [globalBlocklist]: globalDeny });
+  // An explicit file owns its target systems. Keep the repository's
+  // environment-name preference when the explicit file doesn't provide one.
+  const defaults = selected
+    ? { defaultEnv: primary.defaults.defaultEnv, ...selected.defaults }
+    : { ...primary.defaults, ...local.defaults };
+  return Object.assign(loaded, {
+    [globalBlocklist]: globalDeny,
+    [environmentDefaults]: defaults,
+  });
 }
 
 export async function loadEnvironment(file: string | undefined, system: string, name: string): Promise<Environment> {
   const all = await loadEnvironments(file);
+  return resolveEnvironment(all, system, name, file).environment;
+}
+
+export function resolveEnvironment(all: Environments, system: string, name?: string, file?: string) {
   const systemEnvs = ownEntry(all, system);
-  const env = systemEnvs && ownEntry(systemEnvs, name);
-  if (!env) throw new Error(`环境不存在 ${system}/${name}（${file ?? `${baseFile} 与 ${localFile}`}）`);
-  return env;
+  const configuredDefault = all[environmentDefaults]?.defaultEnv;
+  const names = Object.keys(systemEnvs ?? {});
+  const preferred = configuredDefault && names.includes(configuredDefault) ? configuredDefault : undefined;
+  const selected = name ?? preferred ?? (names.length === 1 ? names[0] : undefined);
+  if (selected === undefined && names.length > 1) {
+    throw new Error(`系统 ${system} 有多个环境，请用 --env 指定或配置 _defaults.defaultEnv。可选环境 ${names.join('、')}`);
+  }
+  const environment = selected !== undefined && systemEnvs && ownEntry(systemEnvs, selected);
+  if (!environment || selected === undefined) {
+    throw new Error(`环境不存在 ${system}/${selected ?? '（缺少 --env）'}（${file ?? `${baseFile} 与 ${localFile}`}）`);
+  }
+  return { system, env: selected, environment };
 }
 
 export function launchOptions(env: Environment, headless: boolean) {

@@ -1,9 +1,11 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, extname, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { link, mkdir, open, rm, writeFile } from 'node:fs/promises';
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import ExcelJS from 'exceljs';
-import type { Worksheet } from 'exceljs';
-import { fieldSpec, readWorkbookFile } from './workbook.ts';
+import type { Cell, Worksheet } from 'exceljs';
+import { fieldSpec, loadWorkbook, readWorkbookFile } from './workbook.ts';
 import type { FieldKind, WorkbookSchema } from './workbook.ts';
+import { assertVisibleWorkbookText, isBlank } from './workbook-fields.ts';
 
 export type TemplateRow = Readonly<Record<string, string | number | boolean | Date | null>>;
 
@@ -20,6 +22,14 @@ export interface TemplateCheckResult {
   sheets: { sheet: string; missing: string[]; unexpected: string[] }[];
 }
 
+export interface TemplateUpgradeResult {
+  file: string;
+  previousVersion: number;
+  version: number;
+  sheets: { sheet: 'data' | 'items'; rows: number; added: string[]; deprecated: string[] }[];
+  warnings: string[];
+}
+
 const labels: Record<FieldKind, string> = {
   text: '文本', number: '数字', boolean: '布尔值', date: '日期（YYYY-MM-DD）',
   instant: '带时区的 ISO 时间', enum: '枚举代码', multi: '分号分隔的多选项', file: '附件路径',
@@ -30,12 +40,18 @@ function styleHeader(sheet: Worksheet) {
   sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF234563' } };
 }
 
-function makeInputSheet(workbook: ExcelJS.Workbook, name: 'data' | 'items', fields: WorkbookSchema['fields'],
+type InputSheet = 'data' | 'items';
+
+function inputColumns(name: InputSheet, fields: WorkbookSchema['fields']) {
+  return ['case_id', ...(name === 'items' ? ['line_no'] : []), 'enabled',
+    ...Object.keys(fields), ...(name === 'data' ? ['case_name'] : [])];
+}
+
+function makeInputSheet(workbook: ExcelJS.Workbook, name: InputSheet, fields: WorkbookSchema['fields'],
   rows: readonly TemplateRow[],
 ) {
   const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
-  const fieldsInOrder = ['case_id', ...(name === 'items' ? ['line_no'] : []), 'enabled',
-    ...Object.keys(fields), ...(name === 'data' ? ['case_name'] : [])];
+  const fieldsInOrder = inputColumns(name, fields);
   if (new Set(fieldsInOrder).size !== fieldsInOrder.length) {
     throw new Error(`${name} 的 schema 字段与保留表头冲突。请修正模块字段名。`);
   }
@@ -57,9 +73,7 @@ function makeInputSheet(workbook: ExcelJS.Workbook, name: 'data' | 'items', fiel
   return sheet;
 }
 
-export async function initTemplate(path: string, schema: WorkbookSchema, example: TemplateExample = {}): Promise<string> {
-  const file = resolve(path);
-  if (extname(file).toLowerCase() !== '.xlsx') throw new Error('模板输出路径应使用 .xlsx 扩展名。');
+function createTemplate(schema: WorkbookSchema, example: TemplateExample) {
   if (example.items?.length && !schema.items) throw new Error('此模块无明细表契约，无法写入 items 样例。');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'PageSeed';
@@ -107,7 +121,13 @@ export async function initTemplate(path: string, schema: WorkbookSchema, example
   }
   describeSheet(data, schema.fields);
   if (detail && schema.items) describeSheet(detail, schema.items.fields);
+  return workbook;
+}
 
+export async function initTemplate(path: string, schema: WorkbookSchema, example: TemplateExample = {}): Promise<string> {
+  const file = resolve(path);
+  if (extname(file).toLowerCase() !== '.xlsx') throw new Error('模板输出路径应使用 .xlsx 扩展名。');
+  const workbook = createTemplate(schema, example);
   const buffer = await workbook.xlsx.writeBuffer();
   await mkdir(dirname(file), { recursive: true });
   try {
@@ -119,6 +139,179 @@ export async function initTemplate(path: string, schema: WorkbookSchema, example
     throw cause;
   }
   return file;
+}
+
+type TemplateValue = TemplateRow[string];
+type ArchivedCell = [sheet: TemplateValue, address: TemplateValue, caseId: TemplateValue,
+  lineNo: TemplateValue, field: TemplateValue, value: TemplateValue];
+const archiveTitle = 'PageSeed 模板升级归档（仅供查阅）';
+
+function copyValue(cell: Cell): TemplateValue {
+  const value = cell.value;
+  if (cell.isMerged || (typeof value === 'object' && value !== null && !(value instanceof Date))) {
+    throw new Error(`${cell.worksheet.name}!${cell.address} 无法原样迁移。请取消合并，将公式、错误、富文本和链接改为固定值。`);
+  }
+  return value ?? null;
+}
+
+function oldColumnMap(sheet: Worksheet): Map<number, string> {
+  const columns = new Map<number, string>();
+  const seen = new Set<string>();
+  sheet.getRow(1).eachCell((cell, column) => {
+    const field = copyValue(cell);
+    if (isBlank(field)) return;
+    if (typeof field !== 'string' || field.trim() !== field || field === '__CLEAR__' || seen.has(field)) {
+      throw new Error(`${sheet.name}!${cell.address} 应为唯一的稳定文本列名。请在源工作簿修正后重试。`);
+    }
+    assertVisibleWorkbookText(field);
+    columns.set(column, field);
+    seen.add(field);
+  });
+  const required = sheet.name === 'items' ? ['case_id', 'line_no'] : ['case_id'];
+  const missing = required.filter(field => !seen.has(field));
+  if (missing.length) throw new Error(`${sheet.name} 缺少必需列 ${missing.join('、')}。`);
+  return columns;
+}
+
+function migrateSheet(name: InputSheet, source: Worksheet | undefined, fields: WorkbookSchema['fields'] | undefined,
+  from: string, out: string,
+) {
+  const target = fields ? inputColumns(name, fields) : [];
+  const targetColumns = new Set(target);
+  const columns = source ? oldColumnMap(source) : new Map<number, string>();
+  const sourceColumns = new Set(columns.values());
+  const added = target.filter(field => !sourceColumns.has(field));
+  const deprecated = [...sourceColumns].filter(field => !targetColumns.has(field));
+  const rows: TemplateRow[] = [];
+  const archived: ArchivedCell[] = [];
+  const fromDir = dirname(from);
+  const outDir = dirname(out);
+  source?.eachRow((row, rowNumber) => {
+    if (rowNumber === 1) return;
+    const data = new Map<string, { value: TemplateValue; address: string }>();
+    row.eachCell((cell, column) => {
+      const value = copyValue(cell);
+      if (isBlank(value)) return;
+      const field = columns.get(column);
+      if (!field) throw new Error(`${name}!${cell.address} 有值但缺少列标题。请在源工作簿补齐表头。`);
+      data.set(field, { value, address: cell.address });
+    });
+    const carried: [string, TemplateValue][] = [];
+    const caseId = data.get('case_id')?.value ?? null;
+    const lineNo = name === 'items' ? data.get('line_no')?.value ?? null : null;
+    for (const [field, { value, address }] of data) {
+      if (!targetColumns.has(field)) {
+        archived.push([name, address, caseId, lineNo, field, value]);
+        continue;
+      }
+      const definition = fields && Object.hasOwn(fields, field) ? fields[field] : undefined;
+      const movedAttachment = fromDir !== outDir && typeof value === 'string' && value !== '__CLEAR__'
+        && value.trim() && !isAbsolute(value) && definition && fieldSpec(definition).kind === 'file';
+      carried.push([field, movedAttachment ? relative(outDir, resolve(fromDir, value)) : value]);
+    }
+    if (carried.length) rows.push(Object.fromEntries(carried));
+  });
+  return { rows, archived, differences: { sheet: name, rows: rows.length, added, deprecated } };
+}
+
+function archivedHelpRows(help: Worksheet | undefined): ArchivedCell[] {
+  const archived: ArchivedCell[] = [];
+  let archiveStart: number | undefined;
+  help?.eachRow((row, number) => {
+    if (row.getCell(1).value === archiveTitle && archiveStart === undefined) archiveStart = number;
+    else if (archiveStart !== undefined && number > archiveStart + 1) {
+      archived.push([1, 2, 3, 4, 5, 6].map(column => copyValue(row.getCell(column))) as ArchivedCell);
+    }
+  });
+  return archived;
+}
+
+export async function upgradeTemplate(from: string, out: string, schema: WorkbookSchema): Promise<TemplateUpgradeResult> {
+  const file = resolve(out);
+  if (extname(file).toLowerCase() !== '.xlsx') throw new Error('模板输出路径应使用 .xlsx 扩展名。');
+  const source = await readWorkbookFile(from);
+  if (source.file === file) throw new Error('升级需要新输出路径，源工作簿保持不变。');
+  const metadata = new Map<string, TemplateValue>();
+  const meta = source.workbook.getWorksheet('meta');
+  if (meta?.getCell('A1').value !== 'key' || meta.getCell('B1').value !== 'value') {
+    throw new Error('源工作簿的 meta 工作表应使用固定表头 key 和 value。');
+  }
+  meta.eachRow((row, number) => {
+    row.eachCell((cell, column) => {
+      if (column > 2 && !isBlank(copyValue(cell))) throw new Error(`meta!${cell.address} 超出元数据的 key/value 两列。`);
+    });
+    if (number === 1) return;
+    const key = copyValue(row.getCell(1));
+    const value = copyValue(row.getCell(2));
+    if (isBlank(key) && isBlank(value)) return;
+    if (typeof key !== 'string' || !['module_id', 'template_version', 'description', 'contract'].includes(key)
+      || metadata.has(key)) throw new Error(`meta!A${number} 的元数据键缺失、重复或不受支持。`);
+    metadata.set(key, value);
+  });
+  if (metadata.get('module_id') !== schema.moduleId) throw new Error(`源工作簿应属于模块 ${schema.moduleId}。`);
+  const previousVersion = metadata.get('template_version');
+  if (typeof previousVersion !== 'number' || !Number.isSafeInteger(previousVersion) || previousVersion < 1 ||
+      previousVersion > schema.version) {
+    throw new Error(`源模板版本应为不高于目标版本 ${schema.version} 的正整数。`);
+  }
+  const dataSource = source.workbook.getWorksheet('data');
+  if (!dataSource) throw new Error('源工作簿缺少 data 工作表。');
+  const unrecognized = source.workbook.worksheets.filter(sheet => !['meta', 'data', 'items', 'help'].includes(sheet.name));
+  if (unrecognized.length) throw new Error(`源工作簿包含契约外工作表 ${unrecognized.map(sheet => sheet.name).join('、')}。请先将它们备份到单独工作簿。`);
+  const data = migrateSheet('data', dataSource, schema.fields, source.file, file);
+  const itemSource = source.workbook.getWorksheet('items');
+  const items = migrateSheet('items', itemSource, schema.items?.fields, source.file, file);
+  const workbook = createTemplate(schema, { rows: data.rows, items: items.rows });
+  for (const key of ['description', 'contract']) {
+    const value = metadata.get(key);
+    if (!isBlank(value)) workbook.getWorksheet('meta')!.addRow([key, value]);
+  }
+  const archive = [...archivedHelpRows(source.workbook.getWorksheet('help')), ...data.archived, ...items.archived];
+  if (archive.length) {
+    const help = workbook.getWorksheet('help')!;
+    help.addRow([archiveTitle]).font = { bold: true };
+    help.addRow(['来源工作表', '原单元格', '用例标识', '明细顺序', '旧字段', '原值']).font = { bold: true };
+    for (const entry of archive) {
+      const row = help.addRow(entry);
+      row.eachCell(cell => {
+        if (cell.value instanceof Date) cell.numFmt = 'yyyy-mm-dd hh:mm:ss';
+        else if (typeof cell.value === 'string') cell.numFmt = '@';
+      });
+    }
+  }
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  await mkdir(dirname(file), { recursive: true });
+  // A sibling staging path resolves relative attachments exactly like the published workbook.
+  const staging = join(dirname(file), `.pageseed-upgrade-${randomUUID()}.xlsx`);
+  const handle = await open(staging, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(new Uint8Array(buffer));
+    } finally {
+      await handle.close();
+    }
+    try {
+      await loadWorkbook(staging, schema);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message.replaceAll(staging, file) : '';
+      throw new Error(`迁移后的数据未通过新模板校验。请按字段键修正源工作簿后重试。\n${detail}`, { cause });
+    }
+    await link(staging, file).catch(cause => {
+      if ((cause as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new Error(`模板已存在 ${file}。请另选文件名，旧工作簿未写入。`, { cause });
+      }
+      throw cause;
+    });
+  } finally {
+    await rm(staging, { force: true });
+  }
+  const sheets = [data.differences, ...(itemSource || schema.items ? [items.differences] : [])];
+  const warnings = sheets.flatMap(({ sheet, added, deprecated }) => [
+    ...(added.length ? [`${sheet} 新增空列：${added.join('、')}。`] : []),
+    ...(deprecated.length ? [`${sheet} 废弃列：${deprecated.join('、')}。原值保存在 help 页的迁移归档。`] : []),
+  ]);
+  return { file, previousVersion, version: schema.version, sheets, warnings };
 }
 
 export async function checkTemplate(path: string, schema: WorkbookSchema): Promise<TemplateCheckResult> {

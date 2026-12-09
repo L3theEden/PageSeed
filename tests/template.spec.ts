@@ -1,7 +1,7 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import ExcelJS from 'exceljs';
-import { checkTemplate, initTemplate } from '../src/core/template.ts';
+import { checkTemplate, initTemplate, upgradeTemplate } from '../src/core/template.ts';
 import { loadWorkbook, type WorkbookSchema } from '../src/core/workbook.ts';
 
 const schema = {
@@ -68,4 +68,103 @@ test('缺少可选字段的旧布局可继续按字段键读取', async ({}, inf
   expect(result.compatible).toBe(true);
   expect(result.differences).toContain('data 的可选列可补齐 country、day、when。');
   expect((await loadWorkbook(path, schema))[0]?.caseId).toBe('EXAMPLE_001');
+});
+
+test('跨版本按字段键迁移用例和明细，保留草稿、固定值、相对附件与废弃列', async ({}, info) => {
+  const old = {
+    moduleId: schema.moduleId, version: 1,
+    fields: { old_note: 'text', day: 'date', code: 'text', caption: 'text', attachment: 'file', active: 'boolean' },
+    items: { fields: { quantity: 'number', sku: 'text', old_category: 'text' } },
+  } as const satisfies WorkbookSchema;
+  const current = {
+    ...schema, fields: { ...schema.fields, active: 'boolean', caption: 'text', attachment: 'file' },
+  } as const satisfies WorkbookSchema;
+  const original = info.outputPath('old', 'original.xlsx');
+  const output = info.outputPath('new', 'upgrade.xlsx');
+  const nativeDate = new Date('2026-12-31T00:00:00Z');
+  await initTemplate(original, old, {
+    rows: [
+      { case_id: '0001', case_name: '含前导零的用例', enabled: true, code: '001234', day: nativeDate,
+        active: false, caption: '{{run.id}}', attachment: 'fixture.txt', old_note: '旧备注' },
+      { case_id: 'DRAFT', case_name: '草稿', enabled: false, code: 72, old_note: '草稿备注' },
+      { case_id: 'CLEAR', caption: '__CLEAR__' },
+      { case_id: 'LITERAL', caption: '\\__CLEAR__' },
+    ],
+    items: [
+      { case_id: '0001', line_no: 2, sku: '000008', quantity: 0, old_category: '旧分类' },
+      { case_id: '0001', line_no: 1, sku: '000007', quantity: 1 },
+      { case_id: 'DRAFT', line_no: 2, sku: 97, enabled: false },
+    ],
+  });
+  const attachment = info.outputPath('old', 'fixture.txt');
+  await writeFile(attachment, 'synthetic attachment');
+  const before = await readFile(original);
+  const result = await upgradeTemplate(original, output, current);
+  expect(result).toMatchObject({ file: output, previousVersion: 1, version: 2, sheets: [
+    { sheet: 'data', rows: 4, added: ['country', 'when'], deprecated: ['old_note'] },
+    { sheet: 'items', rows: 3, added: [], deprecated: ['old_category'] },
+  ] });
+  expect(result.warnings.join(' ')).toContain('原值保存在 help');
+  expect(JSON.stringify(result)).not.toContain('草稿备注');
+  expect(await readFile(original)).toEqual(before);
+  expect(await checkTemplate(output, current)).toMatchObject({ compatible: true, differences: [] });
+  const rows = await loadWorkbook(output, current, { runId: 'resolved-at-runtime' });
+  expect(rows.map(row => row.caseId)).toEqual(['0001', 'CLEAR', 'LITERAL']);
+  expect(rows[0]).toMatchObject({
+    caseName: '含前导零的用例',
+    values: { code: '001234', day: '2026-12-31', active: false, caption: 'resolved-at-runtime', attachment },
+    items: [
+      { lineNo: 1, values: { sku: '000007', quantity: 1 } },
+      { lineNo: 2, values: { sku: '000008', quantity: 0 } },
+    ],
+  });
+  expect(rows[1]?.values.caption).toBeNull();
+  expect(rows[2]?.values.caption).toBe('__CLEAR__');
+  const updated = new ExcelJS.Workbook();
+  await updated.xlsx.readFile(output);
+  const main = updated.getWorksheet('data')!;
+  expect(main.getCell('A2')).toMatchObject({ value: '0001', numFmt: '@' });
+  expect(main.getCell('C2')).toMatchObject({ value: '001234', numFmt: '@' });
+  expect(main.getCell('E2').value).toEqual(nativeDate);
+  expect(main.getCell('H2').value).toBe('{{run.id}}');
+  expect(main.getCell('I2').value).toBe('../old/fixture.txt');
+  expect([main.getCell('A3').value, main.getCell('B3').value, main.getCell('C3').value]).toEqual(['DRAFT', false, 72]);
+  const details = updated.getWorksheet('items')!;
+  expect(details.getCell('B2').value).toBe(2);
+  expect(details.getCell('D2')).toMatchObject({ value: '000008', numFmt: '@' });
+  expect(details.getCell('C4').value).toBe(false);
+  expect(details.getCell('D4').value).toBe(97);
+
+  const withoutItems = { ...current, version: 3, items: undefined };
+  const next = info.outputPath('new', 'upgrade-again.xlsx');
+  await upgradeTemplate(output, next, withoutItems);
+  expect(await checkTemplate(next, withoutItems)).toMatchObject({ compatible: true });
+  expect(await loadWorkbook(next, withoutItems)).toHaveLength(3);
+  const archived = new ExcelJS.Workbook();
+  await archived.xlsx.readFile(next);
+  const help = archived.getWorksheet('help')!;
+  const values: unknown[] = [];
+  help.eachRow(row => { values.push(row.getCell(6).value); });
+  expect(values).toEqual(expect.arrayContaining(['旧备注', '草稿备注', '旧分类', '000008', 97]));
+});
+
+test('升级拒绝不同模块、覆盖和无效迁移，保留原文件与并发成功输出', async ({}, info) => {
+  const original = info.outputPath('original.xlsx');
+  const output = info.outputPath('upgrade.xlsx');
+  const invalidOutput = info.outputPath('invalid.xlsx');
+  const old = { ...schema, version: 1, fields: { ...schema.fields, code: 'number' } } as const;
+  await initTemplate(original, old, { rows: [{ case_id: 'ONE', code: 42 }] });
+  const before = await readFile(original);
+  await expect(upgradeTemplate(original, original, old)).rejects.toThrow('需要新输出路径');
+  await expect(upgradeTemplate(original, output, { ...old, moduleId: 'another.module' })).rejects.toThrow('应属于模块');
+  await expect(upgradeTemplate(original, invalidOutput, schema)).rejects.toThrow('迁移后的数据未通过新模板校验');
+  await expect(readFile(invalidOutput)).rejects.toMatchObject({ code: 'ENOENT' });
+  const writes = await Promise.allSettled([upgradeTemplate(original, output, old), upgradeTemplate(original, output, old)]);
+  expect(writes.map(write => write.status).sort()).toEqual(['fulfilled', 'rejected']);
+  expect(writes.find(write => write.status === 'rejected')).toMatchObject({
+    reason: expect.objectContaining({ message: expect.stringContaining('模板已存在') }),
+  });
+  expect((await loadWorkbook(output, old))[0]?.values.code).toBe(42);
+  expect(await readFile(original)).toEqual(before);
+  expect((await readdir(info.outputDir)).filter(name => name.startsWith('.pageseed-upgrade-'))).toEqual([]);
 });

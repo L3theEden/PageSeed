@@ -5,7 +5,7 @@ description: Architecture guardrails and verification workflow for developing or
 
 # PageSeed 引擎开发与重构规范
 
-用于修改 `src/cli.ts`、`src/core/`、`src/systems/registry.ts` 或实施 `docs/next-phase-plan.md` 重构任务的工程护栏。
+用于修改 `src/cli.ts`、`src/cli/`、`src/core/`、`src/systems/registry.ts` 或实施 `docs/next-phase-plan.md` 重构任务的工程护栏。
 
 ## 开始编码前先读
 
@@ -16,8 +16,8 @@ description: Architecture guardrails and verification workflow for developing or
 
 ## 架构红线（不可违反）
 
-1. **L0 内核纯粹性**：`src/cli.ts` 与 `src/core/` 绝不能写死特定业务系统（包括 `demo`）的 URL、字段名、CSS 选择器或业务判断分支。
-2. **附着域护栏不可绕过**：任何连接现有浏览器的入口（`fill`、`capture`、未来的 `probe`）在请求 CDP 之前、拿到页面之后、填写之前都必须经过 `assertAllowedOrigin()` 校验，且 `blockedOrigins` 优先级绝对高于 `allowedOrigins`。
+1. **L0 内核纯粹性**：CLI 入口、命令模块与 `src/core/` 保持系统无关。业务 URL、字段名、CSS 选择器与业务判断放在系统适配层。
+2. **附着域护栏不可绕过**：`fill`、`capture`、`probe` 在请求 CDP 前、拿到页面后及开始页面操作前，都必须经过 `assertAllowedOrigin()` 校验。`blockedOrigins` 优先于 `allowedOrigins`。
 3. **敏感字段全链路脱敏**：凡经过控制台日志、`RunReport`、`run.json`、失败恢复命令、`highlightFill` 摘要或诊断包（`export-bundle`）的输出，均须通过 `createRedactor` 脱敏，严禁明文泄露标注了 `sensitive: true` 的数据。
 4. **单 worker、零重试与未知先查**：禁止修改 `playwright.config.ts` 的单 worker / 零重试基线；造数路径严禁在提交结果未知（`unknown` / 退出码 `2`）时自动重发提交。
 5. **保持纯 CLI 定位**：不要引入 TUI 菜单库、本地 Web 服务控制台或运行时大模型 API 依赖。

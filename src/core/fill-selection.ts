@@ -7,6 +7,11 @@ export interface FillSelection {
   onlyEmpty?: boolean;
 }
 
+export interface ProtectedFillFields {
+  main: ReadonlySet<string>;
+  items: ReadonlyMap<number, ReadonlySet<string>>;
+}
+
 export function checkSelection(module: PageModule, selection: FillSelection) {
   if (selection.only && selection.skip) throw new Error('--only 和 --skip 只能选一个');
   for (const key of selection.only ?? selection.skip ?? []) {
@@ -20,17 +25,43 @@ function hasValue(value: unknown): boolean {
 }
 
 export function selectFill(data: WorkbookCase, module: PageModule, selection: FillSelection, before?: PageValues) {
-  const protectedFields = new Set<string>();
+  const main = new Set<string>();
+  const protectedItems = new Map<number, Set<string>>();
   const selected = Object.entries(data.values).filter(([field]) => {
     if (selection.only && !selection.only.includes(field) || selection.skip?.includes(field)) return false;
     if (selection.onlyEmpty && before && (hasValue(before[field]) ||
       module.fillEffects?.[field]?.some(linked => hasValue(before[linked])))) {
-      protectedFields.add(field);
+      main.add(field);
       return false;
     }
     return true;
   });
-  const effective = { ...data, values: Object.fromEntries(selected), items: selection.only ? undefined : data.items };
+  let items = selection.only ? undefined : data.items;
+  if (selection.onlyEmpty && before && items?.length) {
+    if (!before.items) throw new Error('此模块未返回页面明细，不能对明细使用 --only-empty');
+    const existing = new Map<number, NonNullable<PageValues['items']>[number]>();
+    for (const row of before.items) {
+      if (!Number.isSafeInteger(row.line_no) || row.line_no < 1 || existing.has(row.line_no)) {
+        throw new Error('页面明细的行号必须为唯一正整数，不能对明细使用 --only-empty');
+      }
+      existing.set(row.line_no, row);
+    }
+    items = items.flatMap(item => {
+      const row = existing.get(item.lineNo);
+      if (!row) return [item];
+      const fields = new Set<string>();
+      const values = Object.fromEntries(Object.entries(item.values).filter(([field]) => {
+        if (!Object.hasOwn(row, field)) throw new Error('页面明细未返回待填字段，不能对明细使用 --only-empty');
+        if (!hasValue(row[field])) return true;
+        fields.add(field);
+        return false;
+      }));
+      if (fields.size) protectedItems.set(item.lineNo, fields);
+      return Object.keys(values).length ? [{ ...item, values }] : [];
+    });
+  }
+  const effective = { ...data, values: Object.fromEntries(selected), items };
+  const protectedFields: ProtectedFillFields = { main, items: protectedItems };
   return { effective, protectedFields };
 }
 

@@ -5,6 +5,10 @@ import { dirname, join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { connectAttachedPage, parseCdpEndpoint, probeCdpEndpoint } from '../src/core/attach.ts';
+import { selectFill } from '../src/core/fill-selection.ts';
+import type { RunReport } from '../src/core/run.ts';
+import { loadWorkbook, selectCase } from '../src/core/workbook.ts';
+import { orderModule } from '../src/systems/demo/modules/order/page.ts';
 
 async function runFill(
   cwd: string,
@@ -46,7 +50,7 @@ async function runFill(
   return {
     ...result,
     evidence: journalFile ? await readdir(dirname(journalFile)) : [],
-    run: journalFile ? JSON.parse(await readFile(journalFile, 'utf8')) as { status: string } : undefined,
+    run: journalFile ? JSON.parse(await readFile(journalFile, 'utf8')) as RunReport : undefined,
   };
 }
 
@@ -182,6 +186,44 @@ test.describe('已有 CDP 浏览器的标签页选择', () => {
     await expect(page!.getByTestId('note')).toHaveValue('中断后仍可编辑');
     await page!.getByTestId('note').fill('中断后成功接手');
   });
+
+  test('CLI --only-empty 按行保护已有明细单元格，并报告各行的保护与填写', async ({ baseURL }, info) => {
+    const url = `${baseURL}/order/new`;
+    const page = persistent!.pages()[0]!;
+    await page.goto(url);
+    const submissions: string[] = [];
+    page.on('request', request => { if (request.method() === 'POST') submissions.push(request.url()); });
+    for (const number of ['1', '2', '3']) {
+      await page.getByRole('button', { name: 'Add item', exact: true }).click();
+      await page.getByRole('spinbutton', { name: 'Line number', exact: true }).fill(number);
+      await page.getByRole('button', { name: 'Insert line', exact: true }).click();
+    }
+    const first = page.getByTestId('line-1');
+    const other = page.getByTestId('line-2');
+    const third = page.getByTestId('line-3');
+    await first.getByTestId('sku').fill('000999');
+    await other.getByTestId('sku').fill('000111');
+    await third.getByTestId('quantity').fill('0');
+
+    const result = await runFill(info.outputPath('cli-order'), {
+      cdpUrl, url, module: 'order', caseId: 'ORDER_001', extra: ['--only-empty'],
+    });
+    expect(result.code, result.output).toBe(0);
+    await expect(first.getByTestId('sku')).toHaveValue('000999');
+    await expect(first.getByTestId('quantity')).toHaveValue('1');
+    await expect(other.getByTestId('sku')).toHaveValue('000111');
+    await expect(other.getByTestId('quantity')).toHaveValue('');
+    await expect(third.getByTestId('sku')).toHaveValue('000378');
+    await expect(third.getByTestId('quantity')).toHaveValue('0');
+    expect(submissions).toEqual([]);
+    expect(result.run?.steps.find(step => step.step === 'page.comparison')?.detail).toEqual(expect.arrayContaining([
+      expect.objectContaining({ lineNo: 1, field: 'sku', action: '跳过(已有值)', before: '000999', after: '000999', changed: false }),
+      expect.objectContaining({ lineNo: 1, field: 'quantity', action: '填写', before: null, after: 1, changed: true }),
+      expect.objectContaining({ lineNo: 2, field: 'sku', action: '跳过', before: '000111', after: '000111', changed: false }),
+      expect.objectContaining({ lineNo: 3, field: 'sku', action: '填写', before: '', after: '000378', changed: true }),
+      expect.objectContaining({ lineNo: 3, field: 'quantity', action: '跳过(已有值)', before: 0, after: 0, changed: false }),
+    ]));
+  });
 });
 
 test('CDP 仅接受回环浏览器端点，拒绝身份信息和具体标签页端点', async () => {
@@ -193,4 +235,19 @@ test('CDP 仅接受回环浏览器端点，拒绝身份信息和具体标签页�
   ]) {
     await expect(probeCdpEndpoint(value)).rejects.toThrow('回环地址的浏览器端点');
   }
+});
+
+test('明细覆盖保护拒绝缺失或歧义的页面回读，离线预览保留候选明细', async () => {
+  const data = selectCase(await loadWorkbook('data/order.xlsx', orderModule.schema, {
+    runId: 'item-protection', timeZone: 'Asia/Shanghai',
+  }), 'ORDER_001');
+  const selection = { onlyEmpty: true };
+  expect(selectFill(data, orderModule, selection).effective.items).toEqual(data.items);
+  expect(() => selectFill(data, orderModule, selection, {})).toThrow('未返回页面明细');
+  expect(() => selectFill(data, orderModule, selection, { items: [
+    { line_no: 1, sku: '000001', quantity: 0 }, { line_no: 1, sku: '', quantity: null },
+  ] })).toThrow('行号必须为唯一正整数');
+  expect(() => selectFill(data, orderModule, selection, { items: [
+    { line_no: 1, sku: '000001' },
+  ] })).toThrow('未返回待填字段');
 });

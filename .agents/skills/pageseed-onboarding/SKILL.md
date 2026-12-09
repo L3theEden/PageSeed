@@ -43,7 +43,7 @@ description: Guide an Agent to onboard a new or unfamiliar internal web system i
    - **托管方式**：`npm run ps -- login --system <system> --env <env>` 完成一次登录并保存 `.auth/` 会话。
 
 ### 第 3 步：只读采证（摸清陌生页面事实）
-在已打开的目标表单页上只读核查以下 6 项事实（若后续已实现 `ps probe` 命令，优先运行 `ps probe --url <url> --json` 获取控件元数据；否则通过浏览器的只读检查或前端源码核实）：
+先运行 `ps probe --url <url> --json` 获取已打开表单的控件元数据。按需用 `--scope <css>` 限定顶层文档范围，再通过页面与前端源码核实以下事实：
 1. **路由模式**：精确路径或带 `*` / `/**` 通配的 `urlPatterns`；
 2. **就绪标识**：不依赖 `open()` 即可独立判定当前页已加载完毕的稳定元素（供 `assertReady` 使用）；
 3. **控件映射与类型**：主表字段与明细表（`items`）的 `role` / `label` / `data-testid` / `name`、数据类型（文本保留前导零、纯日期 `YYYY-MM-DD`、带偏移时间、枚举 code 与中文别名、数字、布尔）；
@@ -57,7 +57,7 @@ description: Guide an Agent to onboard a new or unfamiliar internal web system i
    npm run ps -- scaffold system <system>
    npm run ps -- scaffold module <system> <module>
    ```
-2. 按提示在 `src/systems/registry.ts` 显式导入并注册模块（不要修改 `demo` 的注册项）。
+2. 核对脚手架写入 `src/systems/scaffolded-registry.ts` 的静态模块导入和注册项。跨模块业务场景在 `src/systems/registry.ts` 单独注册。
 3. 编写 `src/systems/<system>/modules/<module>/schema.ts`、`page.ts` 和 `README.md`（写清自动保存规则、角色权限和页面事实）。
 
 ### 第 5 步：模板生成、验证与实测闭环

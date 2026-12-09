@@ -162,6 +162,7 @@ export interface AttachOptions {
   slowMo?: number;
   signal?: AbortSignal;
   exactUrlOnly?: boolean;
+  readOnly?: boolean;
 }
 
 type TargetInfo = { targetId: string; type: string; title: string; url: string; browserContextId?: string };
@@ -263,6 +264,9 @@ async function openInContext(
 
 export async function connectAttachedPage(options: AttachOptions): Promise<Attachment> {
   const { environment, signal } = options;
+  if (options.readOnly && (!environment || options.openIfMissing)) {
+    throw new Error('只读附着需要已授权环境与已有标签页。');
+  }
   signal?.throwIfAborted();
   const desired = webUrl(options.url);
   if (environment) assertAllowedOrigin(desired, environment);
@@ -297,7 +301,8 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
     const exact = prefix.filter(target => webUrl(target.url).href === desired.href);
     const matches = options.exactUrlOnly || exact.length ? exact : prefix;
     if (matches.length > 1) {
-      throw new Error(`多个标签页匹配，已停止。可补充精确网址、--title 或 --incognito。\n${displayTargets(matches, contexts)}`);
+      const message = '多个标签页匹配，已停止。可补充精确网址、--title 或 --incognito。';
+      throw new Error(options.readOnly ? message : `${message}\n${displayTargets(matches, contexts)}`);
     }
     let page: Page | undefined;
     if (matches[0]) {
@@ -314,14 +319,15 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
         throw new Error('新页面标题与指定条件不符，已停止填写');
       }
     } else {
-      throw new Error(`未找到匹配的已打开标签页。请在浏览器中打开表单。\n${displayTargets(relevant, contexts)}`);
+      const message = '未找到匹配的已打开标签页。请在浏览器中打开表单。';
+      throw new Error(options.readOnly ? message : `${message}\n${displayTargets(relevant, contexts)}`);
     }
     signal?.throwIfAborted();
     if (environment) assertAllowedOrigin(page.url(), environment);
     page.setDefaultTimeout(timeoutMs);
     page.setDefaultNavigationTimeout(options.navigationTimeoutMs ?? 15_000);
     await session.detach();
-    await page.bringToFront();
+    if (!options.readOnly) await page.bringToFront();
     if (environment) assertAllowedOrigin(page.url(), environment);
     if (!isOrigin(page.url(), desired)) {
       throw new Error('目标页已切换到其他来源。请先在浏览器确认页面或完成登录。');

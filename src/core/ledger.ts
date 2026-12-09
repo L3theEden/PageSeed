@@ -8,6 +8,7 @@ const runIdPattern = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9-]{36}
 
 interface RunRecord {
   runId: string;
+  system?: string;
   status: string;
   module: string;
   requestedCase: string;
@@ -18,6 +19,13 @@ interface RunRecord {
   evidence?: string[];
   [key: string]: unknown;
 }
+
+type RunFilters = {
+  system?: string;
+  module?: string;
+  status?: string;
+  limit?: number;
+};
 
 async function paths(): Promise<string[]> {
   const entries = await readdir(runsRoot, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
@@ -36,17 +44,23 @@ export async function inspectRun(runId: string): Promise<RunRecord> {
   return JSON.parse(await readFile(join(dir, 'run.json'), 'utf8')) as RunRecord;
 }
 
-export async function listRuns() {
+export async function listRuns(filters: RunFilters = {}) {
   const results: { runId: string; status: string; module?: string; caseId?: string; caseName?: string;
     businessId?: string; lookup?: string }[] = [];
   for (const id of await paths()) {
     try {
-      const { runId, module, status, requestedCase, caseName, data, outcome } = await inspectRun(id);
+      const { runId, system, module, status, requestedCase, caseName, data, outcome } = await inspectRun(id);
+      if ((filters.system !== undefined && system !== filters.system) ||
+          (filters.module !== undefined && module !== filters.module) ||
+          (filters.status !== undefined && status !== filters.status)) continue;
       results.push({ runId, module, status, caseId: requestedCase, caseName: caseName ?? data?.caseName,
         businessId: outcome?.businessId, lookup: outcome?.lookup });
     } catch {
+      if (filters.system !== undefined || filters.module !== undefined ||
+          (filters.status !== undefined && filters.status !== '记录不可读')) continue;
       results.push({ runId: id, status: '记录不可读' });
     }
+    if (filters.limit !== undefined && results.length >= filters.limit) break;
   }
   return results;
 }

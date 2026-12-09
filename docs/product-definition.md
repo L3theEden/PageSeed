@@ -38,7 +38,7 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
 
 | 层级 | 目录与文件 | 职责与边界 |
 | --- | --- | --- |
-| **L0 · 引擎内核层** | `src/cli.ts`、`src/core/` | 系统无关的 CLI、工作簿解析、模板、CDP 附着、会话、路由、域名护栏、脱敏、台账、脚手架与通用控件原语。**禁止包含任何特定业务系统的逻辑或 URL。** |
+| **L0 · 引擎内核层** | `src/cli.ts`、`src/cli/`、`src/core/` | 系统无关的 CLI、工作簿解析、模板、CDP 附着、会话、路由、域名护栏、脱敏、台账、脚手架与通用控件原语。**禁止包含任何特定业务系统的逻辑或 URL。** |
 | **L1 · 系统适配层** | `src/systems/<system>/`、`src/systems/registry.ts`、`config/` | 按接入对象与成熟度分为三类：<br>• **L1-Ref（内置参考靶场）**：`demo/` 与 `src/systems/demo/`，仅作为沙箱演示与核心引擎自测靶场，**不代表真实业务系统**；<br>• **L1-Pilot（试点接入系统）**：通过 `ps scaffold` 新建、正在真实测试环境验证的系统；<br>• **L1-Prod（成熟业务适配）**：已稳定运行、具备完整造数读回与回归覆盖的内部系统。 |
 | **L2 · 数据与运行态** | `data/`、`*.local.*`、`.auth/`、`output/` | 工作簿样例与本地业务数据、本机环境覆写、认证状态与运行台账。数据与代码分离，认证、本机配置与运行产物严禁提交公共仓库。 |
 | **L3 · 验证与文档层** | `tests/`、`docs/` | `tests/` 覆盖引擎内核测试与各系统回归；`docs/` 顶层仅保留核心产品与操作/接入文档，过程设计稿与历史版本验收归档至 `docs/archive/`。 |
@@ -57,7 +57,7 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
 
 | 级别 | 对应命令 | 副作用与护栏要求 |
 | --- | --- | --- |
-| **R0 · 离线 / 只读检查** | `list`、`cases`、`doctor`、`template init/check`、`validate`、`fill/seed --dry-run`、`runs`、`inspect` | 不向目标系统写数据；`validate` 默认不在 `output/runs/` 留盘。 |
+| **R0 · 离线 / 只读检查** | `list`、`cases`、`doctor`、`env init`、`probe`、`template init/check/upgrade`、`validate`、`fill/seed --dry-run`、`runs`、`inspect` | 不向目标系统写数据。探针只读已打开表单的控件结构，模板升级写入新工作簿。 |
 | **R1 · 页面操作不提交** | `fill`、`capture`、`browser open` | 受 `allowedOrigins` / `blockedOrigins` 拦截；支持 `--only-empty` 保护已有输入；结束后保持窗口打开交由人工处理。 |
 | **R2 · 业务提交与造数** | `seed`（单条、批量、`--scenario`）、`test` | 仅在显式授权的测试环境执行；严格单 worker、零重试；提交前记录查询线索，遇 `unknown`（退出码 `2`）立即中止批量并先核查原记录。 |
 

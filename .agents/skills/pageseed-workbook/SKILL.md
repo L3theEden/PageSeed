@@ -19,9 +19,11 @@ description: Design, generate, validate, maintain, and capture PageSeed Excel (.
 ```bash
 npm run ps -- template init --system <sys> --module <mod> --out output/<mod>.xlsx
 npm run ps -- template check --system <sys> --module <mod> --data <xlsx>
+npm run ps -- template upgrade --system <sys> --module <mod> --from <old.xlsx> --out <new.xlsx>
 ```
 - `template init` 会自动生成 `meta`、`data`、`items`（若 schema 含明细）、`help` 页及文本 `@` 格式和枚举下拉验证。
 - `template check` 会比对 `module_id`、`template_version` 与列名差异（不修改原工作簿）。
+- `template upgrade` 按稳定字段键迁移到新文件，废弃列原值归档到 `help` 页。检查新增与废弃列告警后执行 `validate`。
 
 ### 2. 离线全表校验与用例预览
 ```bash
