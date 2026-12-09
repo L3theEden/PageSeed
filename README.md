@@ -1,43 +1,102 @@
 # PageSeed（页籽）
 
-用 Excel 维护业务数据，通过 TypeScript 和 Playwright 填写表单、创建测试记录和执行短流程回归。项目保持纯 CLI。已验证 macOS arm64、Node 26 和本机 Chrome，运行要求为 macOS 和 Node 24 或更新版本。
+> 面向企业内部 Web 系统的**纯 CLI 确定性填表、反向采值、造数与轻量 E2E 回归工具**。  
+> 以 **Microsoft Excel（`.xlsx`）** 为单一业务数据源，以 **TypeScript + Playwright** 封装确定性页面模块，日常执行**不依赖实时大模型**。
 
-## 启动本地演示
+已验证 macOS arm64、Node 26 与本机 Chrome，运行基线为 macOS 与 Node 24+。
+
+## 产品定位与系统化分级
+
+PageSeed 保持**纯 CLI** 控制面，不自建 TUI 或 Web 管理后台：表格编辑交给 Microsoft Excel，浏览器复用本机 Chrome/Edge（CDP 附着或托管登录），填写反馈通过页内临时高亮与淡出浮层呈现。完整设计见 [产品定义与系统化分级](docs/product-definition.md)。
+
+| 层级 | 目录 | 定位与职责 |
+| --- | --- | --- |
+| **L0 · 引擎内核** | `src/cli.ts`、`src/core/` | 系统无关的 CLI、Excel 契约与模板、CDP 附着、域名护栏、脱敏台账、脚手架与控件原语 |
+| **L1 · 系统适配** | `src/systems/<system>/`、`config/` | 各业务系统的强类型页面模块与环境配置；其中 `demo/` 与 `src/systems/demo/` 为 **L1-Ref 内置参考靶场**，仅用于演示与引擎回归 |
+| **L2 · 数据与运行态** | `data/`、`.auth/`、`output/` | 业务 Excel 工作簿、本机 `*.local.*` 覆写、认证状态与运行台账（敏感数据仅存本机） |
+| **L3 · 文档与测试** | `docs/`、`tests/` | 核心产品/使用/接入文档与 Playwright 回归套件（历史过程文档归档于 `docs/archive/`） |
+
+接入新系统遵循 **Level 1（附着填表）→ Level 2（模板采值与脱敏）→ Level 3（造数读回与回归）** 渐进成熟度模型，详见 [内部系统接入与 Agent 极速适配指南](docs/internal-adapter.md)。
+
+---
+
+## 安装与日常核心工作流
 
 ```bash
 npm ci
 npx playwright install chromium
-npm run demo
+npm link   # 可选：全局安装 pageseed 命令（后文也可用 npm run ps --）
 ```
 
-让 demo 终端保持运行，在另一终端执行。
+### 1. 复用已登录浏览器（附着原位填写，高频推荐）
+
+先启动支持调试的隔离 Chrome（或普通/无痕窗口）并登录内部系统，打开目标表单后贴入网址即可原位补填。PageSeed 会依据 `urlPatterns` 自动识别系统、环境与模块，执行 `allowedOrigins` / `blockedOrigins` 域防呆检查，完成后保留原窗口交由人工核对提交。
 
 ```bash
+pageseed browser open --port 9222                 # 加 --incognito 启动无痕窗口
+pageseed fill --url <目标表单网址> --case <case_id> --only-empty
+pageseed fill --url-clip --case <case_id>         # 直接从 macOS 剪贴板读取表单网址
+pageseed last --case <另一case_id>                # 复用上次非敏感路由快捷重填
+```
+
+- 通过 Dock 正常打开的默认 Chrome 用户目录受 Chrome 调试限制，请使用 `browser open` 或专用调试实例。[Chrome 调试说明](https://developer.chrome.com/blog/remote-debugging-port)
+- 附着填写支持 `--only` / `--skip` 局部重填；失败后会汇总已验证、出错与未填字段并给出 `--only` 续填命令。
+
+### 2. Excel 工作簿维护与页面反向采值
+
+业务数据统一在 Microsoft Excel 中按 PageSeed `.xlsx` 模板维护（支持前导零文本、枚举别名与下拉校验、`items` 动态明细、`{{run.id}}`/`{{today±Nd}}` 占位符、`enabled=FALSE` 草稿行、`case_name` 中文说明与不可见空白检测）：
+
+```bash
+pageseed template init --module <模块> --out output/template.xlsx
+pageseed template check --module <模块> --data output/template.xlsx
+pageseed validate --module <模块> --case <case_id>
+pageseed capture --url <已手填表单网址> --case <新case_id> --out output/captured.xlsx
+```
+
+### 3. 确定性造数与台账排查
+
+Seed 通过页面提交并按业务 ID 真实读回，退出码 `0` 表示读回确认、`1` 表示输入或业务拒绝、`2` 表示结果待确认（批量遇待确认即停，单 worker 零重试）：
+
+```bash
+pageseed seed --module <模块> --case <case_id> --copy-id
+pageseed seed --module <模块> --all
+pageseed seed --scenario <场景>
+pageseed runs
+pageseed inspect <run_id>
+pageseed export-bundle <run_id>
+```
+
+---
+
+## 本地靶场快速体验（L1-Ref Demo）
+
+仓库自带脱敏靶场 `demo/`（含员工档案 `profile`、级联配送 `delivery` 与带明细的订单 `order`），用于新环境自检和体验完整能力，**不代表真实业务系统**：
+
+```bash
+# 终端 1：启动本地演示服务（默认监听 127.0.0.1:4173，进程退出清空数据）
+npm run demo
+
+# 终端 2：自检、查看样例与托管/附着填写
 npm run ps -- doctor
 npm run ps -- list
 npm run ps -- cases --module profile
 npm run ps -- fill --module profile --case PROFILE_001
 ```
 
-托管 Fill 完成后保留窗口。输入下一条 `case_id` 会在同一窗口重新打开表单，浏览器登录态继续复用。确认已处理当前表单的手工修改后再输入下一条。按 Enter 或关闭页面结束。
+托管 Fill 完成后保留窗口，可在终端输入下一条 `case_id` 同窗复用登录态继续填写，按 Enter 或关闭页面结束。
 
-## 复用已登录浏览器
+---
 
-在支持调试的专用 Chrome 中打开或创建目标表单，然后用 URL 精确指定标签页。一次找到一个目标才开始填写。
+## 文档导航与回归命令
+
+- **产品与分级**：[产品定义与系统化分级](docs/product-definition.md)
+- **业务与 QA 使用**：[日常使用指南](docs/daily-use.md)（托管 `ps login`、附着直填、Excel 契约与台账排查）
+- **开发与 Agent 接入**：[内部系统接入与 Agent 极速适配指南](docs/internal-adapter.md)（环境配置、`ps scaffold`、Level 1→3 适配与提效工程抓手）
+- **下一阶段开发计划**：[下一阶段架构重构与提效开发计划](docs/next-phase-plan.md)（内核拆分、`ps probe` 探针与控件原语扩展）
+- **开发规范与项目 Skills**：[AGENTS.md](AGENTS.md) · `.agents/skills/`（`pageseed-onboarding` / `pageseed-workbook` / `pageseed-dev`）
+- **历史研发与验收归档**：[docs/archive/](docs/archive/)（包含早期路线图与 v0.1 / v1.0 / v1.1 本地验收记录）
 
 ```bash
-npm run ps -- browser open --port 9222 --url http://127.0.0.1:4173/profile/new
-npm run ps -- fill --cdp http://127.0.0.1:9222 --url http://127.0.0.1:4173/profile/new --module profile --case PROFILE_002
+npm run check   # TypeScript 类型检查
+npm test        # Playwright 全量回归（单 worker、零重试，默认端口 4180，可用 PAGESEED_TEST_PORT 修改）
 ```
-
-用 `browser open --incognito` 启动无痕窗口。也可在专用 Chrome 中按 ⌘⇧N 新开无痕窗口，并在 Fill 时用 `--incognito` 筛选。附着 Fill 在原位写入已提供的字段，结束后只断开连接。通过 Dock 正常打开的默认 Chrome 用户目录受 Chrome 调试限制。 [Chrome 调试说明](https://developer.chrome.com/blog/remote-debugging-port)
-
-## 数据、造数与交接
-
-- 员工档案、配送和带动态明细的订单均有脱敏样例，保存在 `data/`。v1.1 支持在 Microsoft Excel 中维护符合 PageSeed 模板的 `.xlsx` 工作簿，也可预览、临时覆写以及生成或检查模板。第三方表格导出兼容性留待后续评估。
-- `npm link` 安装全局 `pageseed`。配置本机 CDP 后，可凭表单 URL 和用例原位补填，也可用 `capture` 把手工填写的原页保存为新工作簿。
-- Seed 经页面提交并按业务 ID 读回。支持单条、顺序批量和显式注册的短链路；提交结果未知时用原运行中的查询线索核对。
-- [日常使用指南](docs/daily-use.md)包括登录复用、填写、Excel 契约和台账命令。[开发与接入指南](docs/internal-adapter.md)包括环境配置、脚手架、实际适配和真实试点要求。
-- [本地里程碑验收](docs/local-milestones.md)记录路线图的命令和实际证据。[v0.1 归档验收](docs/acceptance.md)保留首版记录，历史运行产物仅在原工作区。
-- [v1.1 验收](docs/v1.1-acceptance.md)记录网址护栏、覆盖保护、页面采值和 Microsoft Excel 模板验证。
-- `npm run check` 做类型检查，`npm test` 执行完整套件。默认单 worker、零重试。测试使用独立的 4180 端口，可通过 `PAGESEED_TEST_PORT` 改端口。

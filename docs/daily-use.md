@@ -1,8 +1,10 @@
 # PageSeed 日常使用
 
+本指南面向日常使用 PageSeed 进行表单填写、反向采值与造数的业务和 QA 同事。下文出现的 `demo` 为内置本地练习靶场，真实内部系统请直接传入已配置的 `--system`/`--env` 或授权表单 `--url`（见 [产品定义与系统化分级](product-definition.md)）。
+
 ## 安装与自检
 
-在项目目录执行 `npm ci` 和 `npx playwright install chromium`。本地演示用 `npm run demo` 启动，默认监听 `127.0.0.1:4173`。实际内部系统用已配置的 `--system` 和 `--env`。
+在项目目录执行 `npm ci` 和 `npx playwright install chromium`。如需先在本机练习，可用 `npm run demo` 启动本地靶场（默认监听 `127.0.0.1:4173`）；操作真实内部系统时直接附着授权网址或使用已配置的 `--system` 和 `--env`。
 
 需要从其他目录运行时，在项目根目录执行 `npm link`，之后可用 `pageseed` 替代 `npm run ps --`。显式传入的相对工作簿、配置或输出路径按命令调用目录解析，默认样例和配置来自项目目录。
 

@@ -1,0 +1,72 @@
+# PageSeed 产品定义与系统化分级
+
+## 1. 产品定义
+
+**PageSeed（页籽）** 是一个面向企业内部 Web 系统的**纯 CLI 确定性填表、造数（Seed）与轻量 E2E 回归工具**。
+
+它解决的核心问题是：内部业务系统往往表单字段多、联动复杂、带有 SSO/MFA 登录与内网证书限制，纯人工造数和回归耗时易错，而黑盒大模型直接点击页面又存在速度慢、不可控、难以审计与重复提交风险。
+
+PageSeed 采用**人机分工、确定性执行**的设计：
+- **业务与 QA 人员**：在 **Microsoft Excel（`.xlsx`）** 中维护业务数据（单一数据源）；
+- **开发者与 Coding Agent**：将目标页面封装为强类型、显式注册的 `PageModule`，一次适配、长期复用；
+- **运行时核心**：通过 **TypeScript + Playwright** 确定性地校验数据、填写表单或执行造数，**日常执行不依赖实时调用大模型**。
+
+### 形态边界（为什么保持纯 CLI）
+PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌面壳或 Web 管理后台，而是把各类交互寄生在最成熟的工具中：
+- **数据编辑界面 → Microsoft Excel**：借助 `template init/check`、`help` 页、枚举下拉校验和 `capture` 反向采值完成表格维护；
+- **浏览器与会话界面 → 本机 Chrome / Edge**：支持 CDP 附着用户已登录的普通或无痕窗口（`fill --url` 原位补填并保留窗口交由人工核对），也支持 `ps login` 托管保存会话；
+- **页面视觉反馈 → 目标页内临时浮层**：填表时在原网页中直接对改动的控件显示临时高亮轮廓与 4 秒自动淡出的计数摘要（不破坏页面状态）。
+
+---
+
+## 2. 核心能力支柱
+
+| 支柱 | 解决的问题 | 关键机制 |
+| --- | --- | --- |
+| **强契约 Excel 数据层** | 表格随手粘贴出错、前导零丢失、明细行难维护 | `WorkbookSchema` 强类型推导、全表中文多错误汇总、`enum` 别名与下拉、`items` 一对多明细、`{{run.id}}`/`{{today±Nd}}` 占位符、`__CLEAR__` 清空、零宽字符/NBSP 检测、`capture` 反向采值 |
+| **附着优先与安全防呆** | SSO/MFA 登录难自动化、误操作生产环境、冲掉手填数据 | 附着已登录/无痕浏览器、按 `--url` 自动反推系统/环境/模块、`allowedOrigins` + `blockedOrigins`（黑名单优先）、`--only-empty` 覆盖保护、`--only`/`--skip` 局部续填 |
+| **薄核心 + 显式注册模块** | 业务逻辑与底层引擎耦合、页面改动波及全局 | `src/core/` 沉淀系统无关的通用原语；页面逻辑收口在 `src/systems/<system>/modules/<module>/` 并显式注册到 `src/systems/registry.ts` |
+| **造数三态对账与脱敏** | 网络超时导致重复下单、敏感业务数据泄露 | `SeedOutcome` 区分 `created` / `rejected` / `unknown`（退出码 `0/1/2`），单 worker 零重试、未知先查询；字段级 `sensitive` 驱动全链路脱敏与诊断包导出 |
+
+---
+
+## 3. 系统化分级模型
+
+为避免“核心引擎、演示靶场、真实业务系统、过程研发文档”混杂，PageSeed 按以下四个维度建立统一分级。
+
+### 3.1 代码与项目资产分级（L0 ~ L3）
+
+| 层级 | 目录与文件 | 职责与边界 |
+| --- | --- | --- |
+| **L0 · 引擎内核层** | `src/cli.ts`、`src/core/` | 系统无关的 CLI、工作簿解析、模板、CDP 附着、会话、路由、域名护栏、脱敏、台账、脚手架与通用控件原语。**禁止包含任何特定业务系统的逻辑或 URL。** |
+| **L1 · 系统适配层** | `src/systems/<system>/`、`src/systems/registry.ts`、`config/` | 按接入对象与成熟度分为三类：<br>• **L1-Ref（内置参考靶场）**：`demo/` 与 `src/systems/demo/`，仅作为沙箱演示与核心引擎自测靶场，**不代表真实业务系统**；<br>• **L1-Pilot（试点接入系统）**：通过 `ps scaffold` 新建、正在真实测试环境验证的系统；<br>• **L1-Prod（成熟业务适配）**：已稳定运行、具备完整造数读回与回归覆盖的内部系统。 |
+| **L2 · 数据与运行态** | `data/`、`*.local.*`、`.auth/`、`output/` | 工作簿样例与本地业务数据、本机环境覆写、认证状态与运行台账。数据与代码分离，认证、本机配置与运行产物严禁提交公共仓库。 |
+| **L3 · 验证与文档层** | `tests/`、`docs/` | `tests/` 覆盖引擎内核测试与各系统回归；`docs/` 顶层仅保留核心产品与操作/接入文档，过程设计稿与历史版本验收归档至 `docs/archive/`。 |
+
+### 3.2 系统接入成熟度分级（Adapter Readiness：Level 1 ~ Level 3）
+
+陌生内部系统接入不必一次性写完所有接口，应按以下三级渐进交付：
+
+| 成熟度 | 必须实现的能力 | 交付效果与适用场景 |
+| --- | --- | --- |
+| **Level 1 · 附着填表级** | `schema.ts`、`urlPatterns`、`assertReady`、`fill`、`readValues` | 用户在已登录浏览器打开表单后，即可用 `pageseed fill --url ...` 原位补填、支持 `--only-empty` 防覆盖与填前后对照，完成后人工检查提交。 |
+| **Level 2 · 契约采值与安全级** | `template init/check` 闭环、`sensitive` 敏感字段声明、`fieldLocator`、`readValidationErrors`、`fillEffects`、配套 `capture` 采值与 `FieldProgress` 续填埋点 | 支持业务人员自助维护标准 `.xlsx`、从页面反向采集用例、页面红字提示扫描、失败局部续填与全链路脱敏。 |
+| **Level 3 · 造数与回归级** | `open`（托管导航）、`seed`（提交并按业务 ID 读回，覆盖 `created`/`rejected`/`unknown`）、跨模块 `Scenario`、`tests/<system>-*.spec.ts` | 支持批量自动造数、短流程 E2E 回归与未知状态查询核对。 |
+
+### 3.3 运行动作与安全分级（R0 ~ R2）
+
+| 级别 | 对应命令 | 副作用与护栏要求 |
+| --- | --- | --- |
+| **R0 · 离线 / 只读检查** | `list`、`cases`、`doctor`、`template init/check`、`validate`、`fill/seed --dry-run`、`runs`、`inspect` | 不向目标系统写数据；`validate` 默认不在 `output/runs/` 留盘。 |
+| **R1 · 页面操作不提交** | `fill`、`capture`、`browser open` | 受 `allowedOrigins` / `blockedOrigins` 拦截；支持 `--only-empty` 保护已有输入；结束后保持窗口打开交由人工处理。 |
+| **R2 · 业务提交与造数** | `seed`（单条、批量、`--scenario`）、`test` | 仅在显式授权的测试环境执行；严格单 worker、零重试；提交前记录查询线索，遇 `unknown`（退出码 `2`）立即中止批量并先核查原记录。 |
+
+### 3.4 文档治理分级
+
+- **一级主文档（`docs/` 顶层）**：面向当前使用者、接入开发者与 Agent 的权威入口：
+  - [产品定义与系统化分级](product-definition.md)（本页）
+  - [日常使用指南](daily-use.md)（面向业务与 QA）
+  - [内部系统接入与 Agent 极速适配指南](internal-adapter.md)（面向开发与 Agent）
+  - [下一阶段架构重构与提效开发计划](next-phase-plan.md)（面向下一阶段工程交付）
+- **项目级 Agent Skills（`.agents/skills/`）**：参考模块化 Skill 规范拆分为 `pageseed-onboarding`（陌生系统接入）、`pageseed-workbook`（Excel 契约与采值）与 `pageseed-dev`（内核开发与重构护栏）。
+- **归档文档（`docs/archive/`）**：保留历史版本的路线图、缺口分析、版本开发规格与阶段性验收记录，供追溯参考，不作为当前产品方向指导。
