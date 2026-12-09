@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { textValue, unique } from '../../../../core/controls/form.ts';
+import { dialogControl, ensureDetailRow, removeDetailRow, textValue, unique } from '../../../../core/controls/form.ts';
 import { navigate } from '../../../../core/environment.ts';
 import type { Environment, PageModule, Progress } from '../../../../core/module.ts';
 import { assertSeedInput } from '../../../../core/workbook.ts';
@@ -14,16 +14,22 @@ function form(page: Page) {
   return page.getByRole('form', { name: 'New order', exact: true });
 }
 
-async function lineForm(parent: Locator, lineNo: number) {
-  const line = parent.getByTestId('order-items').getByTestId(`line-${lineNo}`);
-  if (await line.count() === 0) {
+function detailLine(parent: Locator, lineNo: number) {
+  return parent.getByTestId('order-items').getByTestId(`line-${lineNo}`);
+}
+
+export function removeOrderLine(page: Page, lineNo: number) {
+  return removeDetailRow(detailLine(form(page), lineNo), 'Remove item');
+}
+
+function lineForm(parent: Locator, lineNo: number) {
+  return ensureDetailRow(detailLine(parent, lineNo), async () => {
     await (await unique(parent.getByRole('button', { name: 'Add item', exact: true }))).click();
-    const insert = await unique(parent.getByRole('dialog', { name: 'Add item', exact: true }));
+    const insert = await dialogControl(parent, 'Add item');
     await textValue(insert.getByRole('spinbutton', { name: 'Line number', exact: true }), lineNo);
     await (await unique(insert.getByRole('button', { name: 'Insert line', exact: true }))).click();
     await expect(insert).toBeHidden();
-  }
-  return unique(line);
+  });
 }
 
 async function fillOrder(page: Page, data: OrderCase, progress: Progress) {

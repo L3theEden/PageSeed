@@ -30,3 +30,18 @@ export async function clearedValue(control: Locator, timeMs = 4000) {
   await expect(control).toHaveAttribute('data-value', '', { timeout: timeMs });
   return null;
 }
+
+export function dialogControl(container: Locator, name: string) {
+  return unique(container.getByRole('dialog', { name, exact: true }));
+}
+
+export async function ensureDetailRow(row: Locator, insert: () => Promise<void>) {
+  if (await row.count() === 0) await insert();
+  return unique(row);
+}
+
+export async function removeDetailRow(row: Locator, buttonName: string) {
+  const current = await unique(row);
+  await (await unique(current.getByRole('button', { name: buttonName, exact: true }))).click();
+  await expect(row).toHaveCount(0);
+}

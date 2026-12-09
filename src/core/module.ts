@@ -20,6 +20,9 @@ export interface Environment {
 }
 
 export type Progress = (step: string, detail?: unknown) => void;
+export type PageValues = Record<string, unknown> & {
+  items?: readonly (Record<string, unknown> & { line_no: number })[];
+};
 
 export type SeedOutcome =
   | { status: 'created'; businessId: string; evidence: unknown }
@@ -33,6 +36,6 @@ export interface PageModule<S extends WorkbookSchema = WorkbookSchema> {
   open(page: Page, environment: Environment, params?: Readonly<Record<string, string>>): Promise<void>;
   assertReady(page: Page): Promise<void>;
   fill(page: Page, data: TypedWorkbookCase<S>, progress: Progress): Promise<void>;
-  readValues?(page: Page): Promise<Record<string, unknown>>;
+  readValues?(page: Page): Promise<PageValues>;
   seed?(page: Page, data: TypedWorkbookCase<S>, progress: Progress): Promise<SeedOutcome>;
 }

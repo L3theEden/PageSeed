@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { orderModule } from '../src/systems/demo/modules/order/page.ts';
+import { orderModule, removeOrderLine } from '../src/systems/demo/modules/order/page.ts';
 import { loadWorkbook, selectCase } from '../src/core/workbook.ts';
 
 async function samples() {
@@ -27,6 +27,11 @@ test('订单填写动态明细，保留其他行并读回复合业务记录', as
   await expect(page.getByTestId('priority')).toHaveValue('URGENT');
   await expect(page.getByTestId('needed_on')).toHaveValue('2026-12-13');
   await expect(page.locator('[data-order-line]')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Add item' }).click();
+  await page.getByRole('button', { name: 'Insert line' }).click();
+  await expect(page.getByTestId('line-4')).toBeVisible();
+  await removeOrderLine(page, 4);
+  await expect(manualLine.getByTestId('sku')).toHaveValue('000999');
   const outcome = await orderModule.seed(page, data, () => {});
   expect(outcome).toMatchObject({ status: 'created', evidence: { record: {
     request_code: 'REQ-order-check', priority: 'URGENT', status: 'REQUESTED',

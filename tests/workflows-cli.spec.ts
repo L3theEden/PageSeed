@@ -27,6 +27,11 @@ test('CLI 跨模块造数复用实际服务端 ID，批量按顺序单独入账'
   const records = await Promise.all(journals.map(async file => JSON.parse(await readFile(file, 'utf8'))));
   expect(records.map(record => record.data.caseId)).toEqual(['ORDER_001', 'ORDER_002']);
   expect(records.map(record => record.outcome.businessId)).toEqual(businessIds);
+  const diff = records[0].steps.find((step: { step: string }) => step.step === 'page.comparison').detail;
+  expect(diff).toEqual(expect.arrayContaining([
+    expect.objectContaining({ lineNo: 1, field: 'sku', action: '填写', after: '000125' }),
+    expect.objectContaining({ lineNo: 3, field: 'quantity', action: '填写', after: 2 }),
+  ]));
 
   const inspected = await cli('inspect', records[0].runId);
   expect(JSON.parse(inspected.stdout)).toMatchObject({ requestedCase: 'ORDER_001', outcome: { businessId: businessIds[0] } });

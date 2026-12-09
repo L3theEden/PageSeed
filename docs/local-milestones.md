@@ -1,6 +1,6 @@
 # PageSeed v1.0 候选版 本地里程碑验收
 
-2026-12-09（北京时间）。以 [路线图](roadmap.md) 为本轮范围。本地 M1–M4 已实现和验收，真实系统试点由用户确认延期。环境是 macOS 27.2.1 arm64，完整验证使用 Node 26.0.0 与 Chromium 159.0.8154.6，附着另实测本机 Chrome 158.0.8127.108。Node 24.23.0 已跑附着专项。
+2026-12-09（北京时间）。以 [路线图](roadmap.md) 为本轮范围。本地 M1–M4 已实现和验收，真实系统试点由用户确认延期。环境是 macOS 27.2.1 arm64、Node 24.23.0 和 26.0.0、Chromium 159.0.8154.6，附着另实测本机 Chrome 158.0.8127.108。
 
 ## 本地结果
 
@@ -23,7 +23,7 @@ npm test
 npm audit --omit=dev
 ```
 
-当前工作区单 worker、零重试的完整套件 32 项通过。 [全量报告](../output/playwright/test-results-report.json)
+单 worker、零重试的完整套件 32 项通过。干净的 Git 副本用 Node 24.23.0 运行上述安装、浏览器准备、类型检查、完整测试和依赖审计，工作树保持干净。 [工作区全量报告](../output/playwright/test-results-report.json) · [干净 Git 副本记录](../output/acceptance/rc-clean-node24.txt) · [明细与脱敏专项](../output/playwright/rc-detail-report.json)
 
 证据链接指向本机 `output/`。干净检出可按这些命令重建报告，历史执行记录留在本机。代号和业务 ID 来自 Demo，服务重启会清空记录。
 

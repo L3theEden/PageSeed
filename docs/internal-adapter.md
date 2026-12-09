@@ -30,7 +30,7 @@ npm run ps -- validate --system internal --env uat --module basic --data data/in
 
 脚手架创建系统说明、模块、工作簿和测试骨架，输出显式注册所需的导入和映射。完成注册后再执行模板与诊断命令。样板中的 URL、就绪标记、字段和定位器需要替换为已核对的页面事实。
 
-每个模块通过 `schema.ts` 定义字段和版本，`open` 完成托管导航，`assertReady` 只核验当前页面。附着 Fill 会跳过 `open`，因此检查须能独立判定已就绪。提供 `readValues` 即可记录填前填后对照。局部操作保留未提供字段，页面联动要如实上报。用 `sensitive: true` 声明任何应脱敏的输入。
+每个模块通过 `schema.ts` 定义字段和版本，`open` 完成托管导航，`assertReady` 只核验当前页面。附着 Fill 会跳过 `open`，因此检查须能独立判定已就绪。提供 `readValues` 即可记录填前填后对照，明细在 `items` 中用数值 `line_no` 关联显示。局部操作保留未提供字段和未指定明细，页面联动要如实上报。用 `sensitive: true` 声明任何应脱敏的输入。
 
 Seed 只实现明确授权的提交路径，提交前记录可以查原单的键。用业务 ID 和实际结果区分成功、拒绝及待确认。需要组合多个模块时在 TypeScript 中显式注册场景。原始工作簿值和场景断言由各自维护人管理。
 

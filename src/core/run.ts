@@ -9,10 +9,10 @@ import { connectAttachedPage } from './attach.ts';
 import type { AttachOptions } from './attach.ts';
 import { assertAuthenticated, contextOptions, launchOptions } from './environment.ts';
 import { runsRoot } from './ledger.ts';
-import type { Environment, PageModule, Progress, SeedOutcome } from './module.ts';
+import type { Environment, PageModule, PageValues, Progress, SeedOutcome } from './module.ts';
 import { createRedactor, masked } from './redact.ts';
 import { applyOverrides, assertSeedInput, fieldSpec, loadWorkbook, selectCase } from './workbook.ts';
-import type { WorkbookCase } from './workbook.ts';
+import type { WorkbookCase, WorkbookSchema } from './workbook.ts';
 
 export interface RunOptions {
   mode: 'validate' | 'fill' | 'seed';
@@ -65,23 +65,31 @@ export function dataError(error: unknown, module: Pick<PageModule, 'schema'>) {
   return error instanceof Error ? error.message : String(error);
 }
 
-function observe(before: Record<string, unknown>, after: Record<string, unknown>, data: WorkbookCase, module: PageModule) {
-  const fields = Object.keys(module.schema.fields).map(field => {
-    const input = Object.hasOwn(data.values, field) ? data.values[field] : undefined;
-    const sensitive = fieldSpec(module.schema.fields[field]!).sensitive;
+function compareFields(fields: WorkbookSchema['fields'], input: WorkbookCase['values'],
+  before: Record<string, unknown>, after: Record<string, unknown>, lineNo?: number) {
+  return Object.entries(fields).map(([field, specification]) => {
+    const value = Object.hasOwn(input, field) ? input[field] : undefined;
+    const sensitive = fieldSpec(specification).sensitive;
     return {
-      field,
-      action: input === undefined ? '跳过' : input === null ? '清空' : '填写',
+      field, lineNo,
+      action: value === undefined ? '跳过' : value === null ? '清空' : '填写',
       before: sensitive ? masked : before[field],
       after: sensitive ? masked : after[field],
-      linkedChange: input === undefined && JSON.stringify(before[field]) !== JSON.stringify(after[field]),
+      linkedChange: value === undefined && JSON.stringify(before[field]) !== JSON.stringify(after[field]),
     };
   });
-  if (module.schema.items && Array.isArray(before.items) && Array.isArray(after.items)) {
-    fields.push({ field: 'items', action: data.items?.length ? '填写' : '跳过', before: before.items, after: after.items,
-      linkedChange: !data.items?.length && JSON.stringify(before.items) !== JSON.stringify(after.items) });
-  }
-  return fields;
+}
+
+function observe(before: PageValues, after: PageValues, data: WorkbookCase, module: PageModule) {
+  const summary = compareFields(module.schema.fields, data.values, before, after);
+  const items = module.schema.items;
+  if (!items || !before.items || !after.items) return summary;
+  const inputs = new Map(data.items?.map(item => [item.lineNo, item.values]));
+  const prior = new Map(before.items.map(item => [item.line_no, item]));
+  const current = new Map(after.items.map(item => [item.line_no, item]));
+  const lineNos = [...new Set([...inputs.keys(), ...prior.keys(), ...current.keys()])].sort((a, b) => a - b);
+  return summary.concat(lineNos.flatMap(lineNo =>
+    compareFields(items.fields, inputs.get(lineNo) ?? {}, prior.get(lineNo) ?? {}, current.get(lineNo) ?? {}, lineNo)));
 }
 
 function makeJournal(options: RunOptions, runId: string) {
@@ -223,6 +231,9 @@ export async function run(options: RunOptions): Promise<RunResult> {
       current.progress('page.fill');
       const before = await module.readValues?.(active);
       for (const [key, value] of Object.entries(before ?? {})) current.redactor.remember(key, value);
+      for (const item of before?.items ?? []) {
+        for (const [key, value] of Object.entries(item)) current.redactor.remember(key, value);
+      }
       await module.fill(active, data, current.progress);
       const after = await module.readValues?.(active);
       if (before && after) current.progress('page.comparison', observe(before, after, data, module));
