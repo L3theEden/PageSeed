@@ -136,6 +136,64 @@ test('读取旧版 Numbers 的 sheet.xml 布局，原始工作簿和已有编号
   expect(await readFile(legacy)).toEqual(originalBytes);
 });
 
+test('含混合文本节点的辅助页可读，校验正常用例且源文件保持不变', async ({}, info) => {
+  const file = info.outputPath('synthetic-feishu-help.xlsx');
+  const { workbook, data } = createWorkbook();
+  data.addRow(['example', '可用用例', '000041', 'CN']);
+  workbook.addWorksheet('help').addRow(['Help Marker']);
+  const archive = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+  const member = 'xl/sharedStrings.xml';
+  const original = await archive.file(member)!.async('string');
+  const modified = original.replace('<si><t>Help Marker</t></si>', '<si><t/><r><t>辅助页说明</t></r></si>');
+  expect(modified).not.toBe(original);
+  archive.file(member, modified);
+  const bytes = await archive.generateAsync({ type: 'nodebuffer' });
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, bytes);
+
+  const [row] = await loadWorkbook(file, schema);
+  expect(row).toMatchObject({ caseId: 'example', caseName: '可用用例', values: { code: '000041', country: 'CN' } });
+  expect((await readWorkbookFile(file)).workbook.getWorksheet('help')?.getCell('A1').text).toBe('辅助页说明');
+  expect(await readFile(file)).toEqual(bytes);
+});
+
+test('混合共享字符串与行内字符串保留原文和链接，输入仍报告准确位置', async ({}, info) => {
+  const file = info.outputPath('synthetic-feishu-input.xlsx');
+  const { workbook, data } = createWorkbook();
+  data.addRows([
+    ['shared', '共享字符串', '000021', 'CN', { text: 'Shared Marker', hyperlink: 'https://example.invalid/contract' }],
+    ['inline', '行内字符串', '000022', 'CN', 'Inline Marker'],
+  ]);
+  const archive = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+  const shared = 'xl/sharedStrings.xml';
+  const sheet = 'xl/worksheets/sheet2.xml';
+  const originalShared = await archive.file(shared)!.async('string');
+  const originalSheet = await archive.file(sheet)!.async('string');
+  const modifiedShared = originalShared.replace('<si><t>Shared Marker</t></si>',
+    '<si><t/><r><rPr><u val="single"/></rPr><t>Shared Marker</t></r></si>');
+  const modifiedSheet = originalSheet.replace(/<c r="E3"[^>]*>[^<]*<v>\d+<\/v><\/c>/u,
+    '<c r="E3" t="inlineStr"><is><t xml:space="preserve">Leading &amp; </t><r><t>&lt;body&gt;</t></r></is></c>');
+  expect(modifiedShared).not.toBe(originalShared);
+  expect(modifiedSheet).not.toBe(originalSheet);
+  archive.file(shared, modifiedShared);
+  archive.file(sheet, modifiedSheet);
+  const bytes = await archive.generateAsync({ type: 'nodebuffer' });
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, bytes);
+
+  await expect(loadWorkbook(file, schema)).rejects.toMatchObject({
+    issues: [
+      { source: { file, sheet: 'data', row: 2, field: 'note', cell: 'E2' }, message: expect.stringContaining('删除超链接') },
+      { source: { file, sheet: 'data', row: 3, field: 'note', cell: 'E3' }, message: expect.stringContaining('纯文本') },
+    ],
+  });
+  const actual = (await readWorkbookFile(file)).workbook.getWorksheet('data')!;
+  expect(actual.getCell('E2').value).toMatchObject({ hyperlink: 'https://example.invalid/contract' });
+  expect(actual.getCell('E3').text).toBe('Leading & <body>');
+  expect(actual.getCell('C3').value).toBe('000022');
+  expect(await readFile(file)).toEqual(bytes);
+});
+
 test('XLSX 富文本和公式提示保留单元格位置，不能当作普通输入写入', async ({}, info) => {
   const file = info.outputPath('unsupported-clipboard.xlsx');
   const { workbook, data } = createWorkbook();

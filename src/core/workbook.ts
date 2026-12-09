@@ -332,18 +332,50 @@ async function normalizeLegacyNumbersPart(bytes: Buffer): Promise<Buffer> {
   return archive.generateAsync({ type: 'nodebuffer' });
 }
 
+async function normalizeMixedTextRuns(bytes: Buffer): Promise<Buffer | undefined> {
+  const archive = await JSZip.loadAsync(bytes);
+  let repaired = false;
+  for (const name of Object.keys(archive.files)) {
+    if (name !== 'xl/sharedStrings.xml' && !/^xl\/worksheets\/sheet\d+\.xml$/u.test(name)) continue;
+    const entry = archive.file(name);
+    if (!entry) continue;
+    const xml = await entry.async('string');
+    // ExcelJS #3079: model a leading plain text node as a run without changing its XML payload.
+    const normalized = xml.replace(
+      /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|(<(?:si|is)(?:\s[^>]*)?>\s*)(<t(?:\s[^>]*?)?\s*\/>|<t(?:\s[^>]*)?>[^<]*<\/t\s*>)(?=\s*<r(?:[\s/>]))/gu,
+      (token, container: string | undefined, text: string | undefined) =>
+        text === undefined ? token : `${container}<r>${text}</r>`,
+    );
+    if (normalized === xml) continue;
+    archive.file(name, normalized);
+    repaired = true;
+  }
+  return repaired ? archive.generateAsync({ type: 'nodebuffer' }) : undefined;
+}
+
+async function parseWorkbook(bytes: Buffer): Promise<ExcelJS.Workbook> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Uint8Array.from(bytes).buffer);
+  return workbook;
+}
+
 export async function readWorkbookFile(path: string): Promise<{ file: string; workbook: ExcelJS.Workbook }> {
   const file = resolve(path);
-  const workbook = new ExcelJS.Workbook();
   const source = { file, sheet: 'workbook', row: 1 };
   if (extname(file).toLowerCase() !== '.xlsx') throw new WorkbookInputError(source, '请使用 .xlsx 工作簿。');
   try {
     const bytes = await normalizeLegacyNumbersPart(await readFile(file));
-    await workbook.xlsx.load(Uint8Array.from(bytes).buffer);
+    try {
+      return { file, workbook: await parseWorkbook(bytes) };
+    } catch (cause) {
+      if (!(cause instanceof TypeError) || !cause.message.startsWith("Cannot create property 'richText' on string '")) throw cause;
+      const repaired = await normalizeMixedTextRuns(bytes);
+      if (!repaired) throw cause;
+      return { file, workbook: await parseWorkbook(repaired) };
+    }
   } catch (cause) {
     throw new WorkbookInputError(source, '无法读取工作簿。请检查文件位置，确认它是可打开的 XLSX 文件。', { cause });
   }
-  return { file, workbook };
 }
 
 export async function loadWorkbook<S extends WorkbookSchema>(path: string, schema: S, options: WorkbookOptions = {}):
