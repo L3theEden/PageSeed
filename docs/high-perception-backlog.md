@@ -6,6 +6,8 @@
 运行基线：macOS + Node 24+，保持纯 CLI 形态（暂不建 TUI/GUI）  
 关联文档：[产品路线图](roadmap.md) · [v1.1 详细开发规格](v1.1-ux-enhancement-spec.md)
 
+本页保留 `1.0.0-rc.1` 的缺口调查。v1.1 的工作簿支持范围已收敛到 Microsoft Excel 中维护的 PageSeed `.xlsx` 模板。[当前验收](v1.1-acceptance.md)
+
 ---
 
 ## 说明：为什么要基于 `1.0.0-rc.1` 重新核对？

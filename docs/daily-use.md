@@ -54,6 +54,8 @@ pageseed last --case PROFILE_001 --dry-run
 
 ## 维护工作簿
 
+用 Microsoft Excel 打开并保存 PageSeed 的 `.xlsx` 模板。WPS、Apple Numbers、飞书表格等第三方导出的兼容性留待后续评估。
+
 | 任务 | 做法 |
 | --- | --- |
 | 添加用例 | 复制 `data/` 里的工作簿为本机 `*.local.xlsx`，在 `data` 页填唯一 `case_id`。可用 `--data` 选择副本。 |
