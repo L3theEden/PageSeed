@@ -30,7 +30,7 @@ description: Guide an Agent to onboard a new or unfamiliar internal web system i
 - **Level 3**：已核实提交副作用与只读回读路径后，再实现托管 `open`、`seed`（三态 `created` / `rejected` / `unknown`）及回归测试。
 
 ### 第 2 步：准备测试环境与登录态（L2）
-1. 基于 `config/environments.example.json` 在受 Git 忽略的 `config/environments.local.json` 中配置 `<system>.<env>`：
+1. 基于 `config/environments.example.json`（或运行 `npm run ps -- env init --system <system> --env <env> --base-url <url> --port 9222` 生成配置片段）在受 Git 忽略的 `config/environments.local.json` 中配置 `<system>.<env>`：
    - 必填：`baseUrl`、`timeZone`
    - 安全护栏：`allowedOrigins`、`blockedOrigins`（全局与环境拒绝项叠加，拒绝优先）
    - 附着/登录：`cdpUrl`、`loginUrl`、`loginCheckUrl`、`loginDetection`、`manualLogin` 或 `storageState`
@@ -57,7 +57,7 @@ description: Guide an Agent to onboard a new or unfamiliar internal web system i
    npm run ps -- scaffold system <system>
    npm run ps -- scaffold module <system> <module>
    ```
-2. 核对脚手架写入 `src/systems/scaffolded-registry.ts` 的静态模块导入和注册项。跨模块业务场景在 `src/systems/registry.ts` 单独注册。
+2. 核对脚手架写入 `src/systems/scaffolded-registry.ts` 的静态模块导入和注册项；跨模块业务场景在 `src/systems/registry.ts` 单独注册。生成的 `page.ts` 已预置 `urlPatterns`、`TypedWorkbookCase`、`FieldProgress`、`fieldLocator` 与 `readValidationErrors`。
 3. 编写 `src/systems/<system>/modules/<module>/schema.ts`、`page.ts` 和 `README.md`（写清自动保存规则、角色权限和页面事实）。
 
 ### 第 5 步：模板生成、验证与实测闭环

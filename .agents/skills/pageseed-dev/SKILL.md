@@ -1,11 +1,11 @@
 ---
 name: pageseed-dev
-description: Architecture guardrails and verification workflow for developing or refactoring PageSeed core engine (src/cli.ts, src/core/) and shared test suites. Use when implementing items from docs/next-phase-plan.md, modifying CLI commands, browser attach/session handling, workbook parsing, controls, or core security/redaction logic.
+description: Architecture guardrails and verification workflow for developing or refactoring PageSeed core engine (src/cli.ts, src/cli/, src/core/, src/systems/*registry.ts) and shared test suites. Use when implementing core refactors, modifying CLI commands, browser attach/session handling, workbook parsing, controls, or core security/redaction logic.
 ---
 
 # PageSeed 引擎开发与重构规范
 
-用于修改 `src/cli.ts`、`src/cli/`、`src/core/`、`src/systems/registry.ts` 或实施 `docs/next-phase-plan.md` 重构任务的工程护栏。
+用于修改 `src/cli.ts`、`src/cli/`、`src/core/`、`src/systems/registry.ts`、`src/systems/scaffolded-registry.ts` 或继续演进 `docs/next-phase-plan.md` 任务的工程护栏。
 
 ## 开始编码前先读
 

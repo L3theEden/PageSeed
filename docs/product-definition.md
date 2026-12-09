@@ -39,7 +39,7 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
 | 层级 | 目录与文件 | 职责与边界 |
 | --- | --- | --- |
 | **L0 · 引擎内核层** | `src/cli.ts`、`src/cli/`、`src/core/` | 系统无关的 CLI、工作簿解析、模板、CDP 附着、会话、路由、域名护栏、脱敏、台账、脚手架与通用控件原语。**禁止包含任何特定业务系统的逻辑或 URL。** |
-| **L1 · 系统适配层** | `src/systems/<system>/`、`src/systems/registry.ts`、`config/` | 按接入对象与成熟度分为三类：<br>• **L1-Ref（内置参考靶场）**：`demo/` 与 `src/systems/demo/`，仅作为沙箱演示与核心引擎自测靶场，**不代表真实业务系统**；<br>• **L1-Pilot（试点接入系统）**：通过 `ps scaffold` 新建、正在真实测试环境验证的系统；<br>• **L1-Prod（成熟业务适配）**：已稳定运行、具备完整造数读回与回归覆盖的内部系统。 |
+| **L1 · 系统适配层** | `src/systems/<system>/`、`src/systems/registry.ts`、`src/systems/scaffolded-registry.ts`、`config/` | 按接入对象与成熟度分为三类：<br>• **L1-Ref（内置参考靶场）**：`demo/` 与 `src/systems/demo/`，仅作为沙箱演示与核心引擎自测靶场，**不代表真实业务系统**；<br>• **L1-Pilot（试点接入系统）**：通过 `ps scaffold` 新建并在 `scaffolded-registry.ts` 静态注册、正在真实测试环境验证的系统；<br>• **L1-Prod（成熟业务适配）**：已稳定运行、具备完整造数读回与回归覆盖的内部系统（跨模块场景在 `registry.ts` 注册）。 |
 | **L2 · 数据与运行态** | `data/`、`*.local.*`、`.auth/`、`output/` | 工作簿样例与本地业务数据、本机环境覆写、认证状态与运行台账。数据与代码分离，认证、本机配置与运行产物严禁提交公共仓库。 |
 | **L3 · 验证与文档层** | `tests/`、`docs/` | `tests/` 覆盖引擎内核测试与各系统回归；`docs/` 顶层仅保留核心产品与操作/接入文档，过程设计稿与历史版本验收归档至 `docs/archive/`。 |
 
@@ -67,6 +67,6 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
   - [产品定义与系统化分级](product-definition.md)（本页）
   - [日常使用指南](daily-use.md)（面向业务与 QA）
   - [内部系统接入与 Agent 极速适配指南](internal-adapter.md)（面向开发与 Agent）
-  - [下一阶段架构重构与提效开发计划](next-phase-plan.md)（面向下一阶段工程交付）
+  - [下一阶段架构重构与提效开发计划](next-phase-plan.md)（已完成 Wave 1–3 本地开发交付与 69/69 项验收，含当前基线说明）
 - **项目级 Agent Skills（`.agents/skills/`）**：参考模块化 Skill 规范拆分为 `pageseed-onboarding`（陌生系统接入）、`pageseed-workbook`（Excel 契约与采值）与 `pageseed-dev`（内核开发与重构护栏）。
 - **归档文档（`docs/archive/`）**：保留历史版本的路线图、缺口分析、版本开发规格与阶段性验收记录，供追溯参考，不作为当前产品方向指导。

@@ -18,7 +18,7 @@
 - [ ] `urlPatterns` 填写准确路径或通配（如 `'/order/new'`、`'/order/*/edit'`、`'/apply/**'`）；
 - [ ] `autoSaveNotice` 如实写明页面是否自动保存或何时写入服务端；
 - [ ] `assertReady(page)` 只验证当前页可见就绪标记，不调用 `page.goto()`；
-- [ ] `fill(page, data, progress)` 对 `undefined` 字段跳过，支持 `null`（Excel 中 `__CLEAR__`）清空，优先调用 `src/core/controls/form.ts` 中的 `unique` / `textValue` / `chooseAsync` / `ensureDetailRow`；
+- [ ] `fill(page, data, progress)` 对 `undefined` 字段跳过，支持 `null`（Excel 中 `__CLEAR__`）清空，优先复用 `src/core/controls/form.ts` 导出的通用原语（`unique`、`textValue`、`chooseAsync`、`choosePortalOption`、`chooseCascade`、`switchValue`、`checkboxGroupValue`、`drawerControl`、`inFrame`、`ensureDetailRow` 等；其中 `inFrame` 仅支持与主页面同源的 iframe）；
 - [ ] `readValues(page)` 读取主表（及 `items` 明细数组，每行带 `line_no`）实值，保证 `--only-empty` 和填写前后对照生效。
 
 ### Level 2（契约采值与安全）

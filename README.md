@@ -1,5 +1,9 @@
 # PageSeed（页籽）
 
+*To carry an intention faithfully is to carry its limits with it.*
+
+![一粒种子在纸面方格中萌芽，周围保留着淡淡的铅笔痕迹。](docs/assets/pageseed-readme.webp)
+
 > 面向企业内部 Web 系统的**纯 CLI 确定性填表、反向采值、造数与轻量 E2E 回归工具**。  
 > 以 **Microsoft Excel（`.xlsx`）** 为单一业务数据源，以 **TypeScript + Playwright** 封装确定性页面模块，日常执行**不依赖实时大模型**。
 
