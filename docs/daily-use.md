@@ -1,0 +1,70 @@
+# PageSeed 日常使用
+
+## 安装与自检
+
+在项目目录执行 `npm ci` 和 `npx playwright install chromium`。本地演示用 `npm run demo` 启动，默认监听 `127.0.0.1:4173`。实际内部系统用已配置的 `--system` 和 `--env`。
+
+```bash
+npm run ps -- list
+npm run ps -- doctor --system demo --env local
+npm run ps -- cases --module profile
+```
+
+## 登录和填写
+
+有两种使用方式。
+
+1. **附着**。用 `ps browser open` 启动隔离 Chrome，打开目标表单，如有需要先在这个窗口登录。后续填写可复用当前标签页及已有登录。附着命令完成后浏览器保持打开。即使浏览器仍打开，账号本身也可能因服务端策略过期。
+2. **托管**。用 `npm run ps -- login --system <系统> --env <环境>` 打开专用浏览器并完成 SSO/MFA。回终端按 Enter 后，CLI 会验证并保存会话。后续 Fill 和 Seed 读取该状态。遇到过期提示，重跑相同的 `login` 命令。将 `manualLogin` 设为 `true` 可改用每次运行时人工登录。
+
+本地可以练习托管登录。在一个终端运行 `PAGESEED_DEMO_AUTH=1 npm run demo`，另一个终端执行 `npm run ps -- login --env auth`，然后在浏览器点击 Sign in。
+
+```bash
+npm run ps -- fill --env auth --module profile --case PROFILE_001
+npm run ps -- browser open --port 9222 --incognito
+npm run ps -- fill --module delivery --case DELIVERY_001 --cdp http://127.0.0.1:9222 \
+  --url http://127.0.0.1:4173/delivery/new --incognito
+```
+
+附着前先打开表单。URL 有多处匹配时用精确网址或 `--title` 缩小范围。零匹配时可显式选择 `--open-if-missing`，需要完整 URL 和唯一可用上下文。系统 Chrome/Edge 用独立调试资料目录，地址限本机回环。现有浏览器自己的代理、证书和权限设置继续生效。
+
+在托管窗口完成 Fill 后，可继续人工编辑或提交。输入下一条 `case_id` 会导航到新的表单，先处理当前页面的修改。结束时按 Enter 或关掉表单页。Ctrl+C 会结束当前 CLI，附着时仍保留原窗口与标签页。
+
+## 维护工作簿
+
+| 任务 | 做法 |
+| --- | --- |
+| 添加用例 | 复制 `data/` 里的工作簿为本机 `*.local.xlsx`，在 `data` 页填唯一 `case_id`。可用 `--data` 选择副本。 |
+| 只写部分字段 | 省略列或留空会跳过，`0` 和 `FALSE` 会填写。允许清空的字段用 `__CLEAR__`。前置一个反斜杠可写入字面标记，多个反斜杠去掉第一个。 |
+| 稳定编号和枚举 | 文本格式保留前导零。枚举可选稳定代码或模板所列别名；跨字段的实际联动仍由页面模块检查。 |
+| 时间值 | 纯日期用 `YYYY-MM-DD` 或 Excel 原生纯日期。时间点用带秒和明确偏移的文本，例如 `2026-12-10T09:30:00+08:00`。相对日期按配置的业务时区计算。 |
+| 占位符 | 支持 `{{run.id}}`、`{{today}}`、`{{today+3d}}` 和减天；可用于构造稳定前缀加运行 ID。 |
+| 明细行和草稿 | `items` 用 `case_id` 关联主表，同一用例下用唯一正整数 `line_no`。布尔 `enabled=FALSE` 保留草稿并跳过业务类型检查和执行，输入区仍拒绝公式与 Excel 错误。 |
+| 多选和附件 | 多选以分号分隔。附件路径以工作簿目录为基准，必须指向实际文件。是否上传由模块决定。 |
+| 从邮件或网页复制 | 先粘贴纯文本，移除 Excel 自动识别的超链接。校验会一次列出中文错误和单元格位置。 |
+
+```bash
+npm run ps -- template init --module order --out output/my-order.xlsx
+npm run ps -- template check --module order --data output/my-order.xlsx
+npm run ps -- validate --module profile --case PROFILE_001
+npm run ps -- fill --module profile --case PROFILE_002 --set allowance=0 --set active=false --dry-run
+```
+
+生成的模板需按 `help` 页填写，再执行 `validate`。模板升级先生成副本再按字段键迁移，已有文件会被保留。`--set` 只影响当前运行。`--dry-run` 与 `validate` 可离线预览，按需用 `--record` 记录。
+
+## 造数与排查
+
+```bash
+npm run ps -- seed --module profile --case PROFILE_001
+npm run ps -- seed --module order --case ORDER_001,ORDER_002
+npm run ps -- seed --module order --all
+npm run ps -- seed --scenario profile-delivery
+npm run ps -- runs
+npm run ps -- inspect <run_id>
+npm run ps -- export-bundle <run_id>
+npm run ps -- clean --older-than-days 30
+```
+
+Seed 退出码 `0` 表示业务读回确认，`1` 表示输入、业务拒绝或运行失败，`2` 表示提交结果待确认。批量按顺序执行，遇到待确认时停止余下提交。先用 `inspect` 的查询线索核查原记录。Demo 的业务数据随进程退出清空。
+
+诊断包默认只带已脱敏文本和检查说明。仅在已检查的非敏感运行使用 `--include-screenshot`。Trace 和认证文件不打包。附着默认关闭 trace，`--trace` 仅用于明确授权的非敏感排障。清理命令默认预览候选，确认后加 `--apply`，待确认或未完成记录会保留。

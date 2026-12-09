@@ -10,6 +10,13 @@ if (form) {
     if (submit.disabled) return;
     const values = Object.fromEntries(new FormData(form));
     if (form.elements.active) values.active = form.elements.active.checked;
+    if (form.hasAttribute('data-order')) {
+      values.items = [...form.querySelectorAll('[data-order-line]')].map(line => ({
+        line_no: Number(line.dataset.orderLine),
+        sku: line.querySelector('[data-testid="sku"]').value,
+        quantity: Number(line.querySelector('[data-testid="quantity"]').value),
+      }));
+    }
 
     submit.disabled = true;
     error.hidden = true;
@@ -150,4 +157,38 @@ if (form?.elements.country) {
     city.button.disabled = !code;
   });
   const city = installPicker('city', () => `/api/locations?kind=cities&country=${encodeURIComponent(country.input.value)}`);
+}
+
+if (form?.hasAttribute('data-order')) {
+  const dialog = form.querySelector('dialog');
+  const lineNumber = dialog.querySelector('[data-new-line]');
+  const lineError = dialog.querySelector('[data-line-error]');
+  const container = form.querySelector('[data-order-lines]');
+  const lines = () => [...container.querySelectorAll('[data-order-line]')];
+
+  form.querySelector('[data-add-line]').addEventListener('click', () => {
+    lineNumber.value = String(Math.max(0, ...lines().map(line => Number(line.dataset.orderLine))) + 1);
+    lineError.hidden = true;
+    dialog.showModal();
+  });
+  dialog.querySelector('[data-cancel-line]').addEventListener('click', () => dialog.close());
+  dialog.querySelector('[data-confirm-line]').addEventListener('click', () => {
+    const number = Number(lineNumber.value);
+    if (!Number.isSafeInteger(number) || number < 1 || lines().some(line => Number(line.dataset.orderLine) === number)) {
+      lineError.textContent = 'Choose a unique positive line number.';
+      lineError.hidden = false;
+      return;
+    }
+    const line = document.createElement('fieldset');
+    line.dataset.orderLine = String(number);
+    line.dataset.testid = `line-${number}`;
+    line.innerHTML = '<legend></legend><label>SKU<input data-testid="sku"></label>' +
+      '<label>Quantity<input type="number" min="1" data-testid="quantity"></label>' +
+      '<button type="button" data-remove-line>Remove item</button>';
+    line.querySelector('legend').textContent = `Line ${number}`;
+    line.querySelector('[data-remove-line]').addEventListener('click', () => line.remove());
+    const next = lines().find(row => Number(row.dataset.orderLine) > number);
+    container.insertBefore(line, next ?? null);
+    dialog.close();
+  });
 }

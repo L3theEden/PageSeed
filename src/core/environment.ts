@@ -1,22 +1,244 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Browser, Page } from '@playwright/test';
+import { parseCdpEndpoint } from './attach.ts';
 import type { Environment } from './module.ts';
 
-export async function loadEnvironment(file: string, system: string, name: string): Promise<Environment> {
-  const settings = JSON.parse(await readFile(file, 'utf8')) as Record<string, Record<string, unknown>>;
-  const candidate = Object.hasOwn(settings, system) ? settings[system] : undefined;
-  const config = candidate && Object.hasOwn(candidate, name) ? candidate[name] : undefined;
-  if (typeof config !== 'object' || config === null) {
-    throw new Error(`环境不存在 ${system}/${name}（${file}）`);
+type RecordValue = Record<string, unknown>;
+type RawEnvironments = Record<string, Record<string, RecordValue>>;
+export type Environments = Record<string, Record<string, Environment>>;
+
+const baseFile = 'config/environments.json';
+const localFile = 'config/environments.local.json';
+const safeName = /^[a-z0-9][a-z0-9_.-]*$/i;
+
+function record(value: unknown, where: string): RecordValue {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${where} 应为 JSON 对象`);
   }
-  const { baseUrl, timeZone, storageState, manualLogin } = config as Partial<Environment>;
-  if (typeof baseUrl !== 'string' || typeof timeZone !== 'string' || typeof manualLogin !== 'boolean' ||
-      (storageState !== undefined && (typeof storageState !== 'string' || storageState === ''))) {
-    throw new Error(`环境字段无效 ${system}/${name}（${file}）`);
+  return value as RecordValue;
+}
+
+function isMissing(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+async function readSettings(file: string, optional = false): Promise<RawEnvironments> {
+  let input: string;
+  try {
+    input = await readFile(file, 'utf8');
+  } catch (error) {
+    if (optional && isMissing(error)) return {};
+    throw new Error(`无法读取环境配置 ${file}`, { cause: error });
   }
-  const url = new URL(baseUrl);
+  let content: unknown;
+  try {
+    content = JSON.parse(input);
+  } catch (error) {
+    throw new Error(`${file} 包含无效 JSON`, { cause: error });
+  }
+  return Object.fromEntries(Object.entries(record(content, file)).map(([system, environments]) => {
+    if (!safeName.test(system)) throw new Error(`${file} 的系统名无效`);
+    return [system, Object.fromEntries(Object.entries(record(environments, `${file} / ${system}`)).map(([name, value]) => {
+      if (!safeName.test(name)) throw new Error(`${file} 的环境名无效`);
+      return [name, record(value, `${file} / ${system}/${name}`)];
+    }))];
+  }));
+}
+
+function ownEntry<T>(source: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(source, key) ? source[key] : undefined;
+}
+
+function mergeSettings(defaults: RawEnvironments, local: RawEnvironments): RawEnvironments {
+  return Object.fromEntries([...new Set([...Object.keys(defaults), ...Object.keys(local)])].map(system => {
+    const first = ownEntry(defaults, system) ?? {};
+    const second = ownEntry(local, system) ?? {};
+    return [system, Object.fromEntries([...new Set([...Object.keys(first), ...Object.keys(second)])].map(name => {
+      const original = ownEntry(first, name) ?? {};
+      const override = ownEntry(second, name) ?? {};
+      const merged = { ...original, ...override };
+      for (const key of ['proxy', 'loginDetection']) {
+        if (original[key] != null && override[key] != null) {
+          const location = `${system}/${name} / ${key}`;
+          merged[key] = { ...record(original[key], location), ...record(override[key], location) };
+        }
+      }
+      return [name, merged];
+    }))];
+  }));
+}
+
+function validUrl(value: string, field: string, base?: string): string {
+  let url: URL;
+  try {
+    url = new URL(value, base);
+  } catch {
+    throw new Error(`${field} 应为有效网址`);
+  }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-    throw new Error('baseUrl 必须使用 HTTP 或 HTTPS，且不得内嵌凭证');
+    throw new Error(`${field} 应为 HTTP(S) 网址，凭证应通过独立配置提供`);
   }
-  new Intl.DateTimeFormat('zh-CN', { timeZone });
-  return { baseUrl: url.href, timeZone, storageState, manualLogin };
+  return url.href;
+}
+
+function text(value: unknown, field: string): string | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${field} 应为非空字符串`);
+  return value;
+}
+
+function milliseconds(value: unknown, field: string, minimum: number): number | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < minimum || value > 2_147_483_647) {
+    throw new Error(`${field} 应为至少 ${minimum} 毫秒的整数`);
+  }
+  return value;
+}
+
+function boolean(value: unknown, field: string): boolean | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`${field} 应为 true 或 false`);
+  return value;
+}
+
+function parseEnvironment(config: RecordValue, name: string): Environment {
+  const validFields = new Set(['baseUrl', 'timeZone', 'manualLogin', 'storageState', 'timeoutMs',
+    'navigationTimeoutMs', 'channel', 'cdpUrl', 'proxy', 'ignoreHTTPSErrors', 'slowMo', 'role',
+    'loginDetection', 'loginUrl', 'loginCheckUrl']);
+  const invalidField = Object.keys(config).find(key => !validFields.has(key));
+  if (invalidField) throw new Error(`${name} 包含未知配置字段 ${invalidField}`);
+  const rawBase = text(config.baseUrl, 'baseUrl');
+  const timeZone = text(config.timeZone, 'timeZone');
+  if (!rawBase || !timeZone) throw new Error('缺少 baseUrl 或 timeZone');
+  const baseUrl = validUrl(rawBase, 'baseUrl');
+  try {
+    new Intl.DateTimeFormat('zh-CN', { timeZone });
+  } catch {
+    throw new Error('timeZone 应为有效时区，例如 Asia/Shanghai');
+  }
+  const channel = text(config.channel, 'channel');
+  if (channel !== undefined && channel !== 'chrome' && channel !== 'msedge') {
+    throw new Error('channel 应为 chrome 或 msedge');
+  }
+  const proxy = config.proxy == null ? undefined : record(config.proxy, 'proxy');
+  const server = proxy && text(proxy.server, 'proxy.server');
+  if (proxy && !server) throw new Error('proxy 缺少 server');
+  if (server) {
+    let endpoint: URL;
+    try {
+      endpoint = new URL(server.includes('://') ? server : `http://${server}`);
+    } catch {
+      throw new Error('proxy.server 应为有效代理地址');
+    }
+    if (!['http:', 'https:', 'socks4:', 'socks5:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+      throw new Error('proxy.server 应为 HTTP(S) 或 SOCKS 地址，凭证通过 proxy.username/password 提供');
+    }
+  }
+  const loginDetection = config.loginDetection == null ? undefined : record(config.loginDetection, 'loginDetection');
+  const rawLoginUrl = text(config.loginUrl, 'loginUrl');
+  const rawLoginCheckUrl = text(config.loginCheckUrl, 'loginCheckUrl');
+  const rawLoginPrefix = loginDetection && text(loginDetection.urlPrefix, 'loginDetection.urlPrefix');
+  const selector = loginDetection && text(loginDetection.selector, 'loginDetection.selector');
+  const cdpUrl = text(config.cdpUrl, 'cdpUrl');
+  if (loginDetection && !rawLoginPrefix && !selector) throw new Error('loginDetection 至少需要 urlPrefix 或 selector');
+
+  return {
+    baseUrl,
+    timeZone,
+    manualLogin: boolean(config.manualLogin, 'manualLogin') ?? false,
+    storageState: text(config.storageState, 'storageState'),
+    timeoutMs: milliseconds(config.timeoutMs, 'timeoutMs', 1),
+    navigationTimeoutMs: milliseconds(config.navigationTimeoutMs, 'navigationTimeoutMs', 1),
+    channel,
+    cdpUrl: cdpUrl ? parseCdpEndpoint(cdpUrl).href : undefined,
+    proxy: proxy && server ? {
+      server,
+      bypass: text(proxy.bypass, 'proxy.bypass'),
+      username: text(proxy.username, 'proxy.username'),
+      password: text(proxy.password, 'proxy.password'),
+    } : undefined,
+    ignoreHTTPSErrors: boolean(config.ignoreHTTPSErrors, 'ignoreHTTPSErrors'),
+    slowMo: milliseconds(config.slowMo, 'slowMo', 0),
+    role: text(config.role, 'role'),
+    loginDetection: loginDetection ? {
+      urlPrefix: rawLoginPrefix ? validUrl(rawLoginPrefix, 'loginDetection.urlPrefix', baseUrl) : undefined,
+      selector,
+    } : undefined,
+    loginUrl: rawLoginUrl ? validUrl(rawLoginUrl, 'loginUrl', baseUrl) : undefined,
+    loginCheckUrl: rawLoginCheckUrl ? validUrl(rawLoginCheckUrl, 'loginCheckUrl', baseUrl) : undefined,
+  };
+}
+
+export function defaultStatePath(system: string, name: string): string {
+  if (!safeName.test(system) || !safeName.test(name)) throw new Error('系统名和环境名不能用作会话路径');
+  return join('.auth', system, `${name}.json`);
+}
+
+export async function loadEnvironments(configFile?: string): Promise<Environments> {
+  const raw = configFile
+    ? await readSettings(configFile)
+    : mergeSettings(await readSettings(baseFile), await readSettings(localFile, true));
+  return Object.fromEntries(await Promise.all(Object.entries(raw).map(async ([system, entries]) => {
+    const environments = await Promise.all(Object.entries(entries).map(async ([name, settings]) => {
+      try {
+        const env = parseEnvironment(settings, `${system}/${name}`);
+        if (!env.storageState) {
+          const file = defaultStatePath(system, name);
+          try {
+            await access(file);
+            env.storageState = file;
+          } catch (error) {
+            if (!isMissing(error)) throw new Error(`无法访问会话文件 ${file}`, { cause: error });
+          }
+        }
+        return [name, env];
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`环境 ${system}/${name} 配置错误，${message}`, { cause: error });
+      }
+    }));
+    return [system, Object.fromEntries(environments)];
+  })));
+}
+
+export async function loadEnvironment(file: string | undefined, system: string, name: string): Promise<Environment> {
+  const all = await loadEnvironments(file);
+  const systemEnvs = ownEntry(all, system);
+  const env = systemEnvs && ownEntry(systemEnvs, name);
+  if (!env) throw new Error(`环境不存在 ${system}/${name}（${file ?? `${baseFile} 与 ${localFile}`}）`);
+  return env;
+}
+
+export function launchOptions(env: Environment, headless: boolean) {
+  return { headless, channel: env.channel, proxy: env.proxy, slowMo: env.slowMo };
+}
+
+export function contextOptions(env: Environment): NonNullable<Parameters<Browser['newContext']>[0]> {
+  return { storageState: env.storageState, timezoneId: env.timeZone, ignoreHTTPSErrors: env.ignoreHTTPSErrors };
+}
+
+export class LoginRequiredError extends Error {
+  constructor() {
+    super('登录状态缺失或已过期，请运行 ps login --system <系统> --env <环境> 刷新会话。');
+    this.name = 'LoginRequiredError';
+  }
+}
+
+export async function assertAuthenticated(page: Page, env: Environment): Promise<void> {
+  const rule = env.loginDetection;
+  if (!rule) return;
+  if ((rule.urlPrefix && page.url().startsWith(new URL(rule.urlPrefix, env.baseUrl).href)) ||
+      (rule.selector && await page.locator(rule.selector).first().isVisible())) {
+    throw new LoginRequiredError();
+  }
+}
+
+export async function navigate(page: Page, url: string, env: Environment): Promise<void> {
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: env.navigationTimeoutMs ?? 15_000 }).catch(error => {
+    throw new Error('页面打开失败，请检查地址、网络、代理、证书或导航超时设置。', { cause: error });
+  });
+  if (response?.status() === 401) throw new LoginRequiredError();
+  await assertAuthenticated(page, env);
+  if (response && response.status() >= 400) throw new Error(`页面打开失败（HTTP ${response.status()}）`);
 }

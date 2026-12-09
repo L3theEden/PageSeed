@@ -1,5 +1,7 @@
 # PageSeed v0.1 验收与交接
 
+此页保留 v0.1 的历史结果。当前版本见 [本地里程碑验收](local-milestones.md)。
+
 2026-12-09，北京时间。调研附件用于选型，Goal 附件用于验收。下面是本地 demo 的实测结果。环境为 macOS 27.2.1 arm64、Node 26.0.0、npm 11.12.1、Playwright 1.65.2 及 Chromium 159.0.8154.6。完整套件单 worker、零重试，11 项全部通过。
 
 ## 验收表

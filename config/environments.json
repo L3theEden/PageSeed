@@ -4,6 +4,13 @@
       "baseUrl": "http://127.0.0.1:4173",
       "timeZone": "Asia/Shanghai",
       "manualLogin": false
+    },
+    "auth": {
+      "baseUrl": "http://127.0.0.1:4173",
+      "timeZone": "Asia/Shanghai",
+      "loginUrl": "/login",
+      "loginCheckUrl": "/profile/new",
+      "loginDetection": { "urlPrefix": "/login", "selector": "[data-testid=demo-sign-in]" }
     }
   }
 }

@@ -1,21 +1,20 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import type { PageModule, Progress } from '../../../../core/module.ts';
-import type { WorkbookCase } from '../../../../core/workbook.ts';
+import type { PageModule, Progress, SeedOutcome } from '../../../../core/module.ts';
+import { assertSeedInput } from '../../../../core/workbook.ts';
+import type { TypedWorkbookCase } from '../../../../core/workbook.ts';
+import { navigate } from '../../../../core/environment.ts';
+import { chooseAsync, clearedValue, textValue } from '../../../../core/controls/form.ts';
+import { saveAndReadBack } from '../../receipt.ts';
 import { deliveryCities, deliverySchema } from './schema.ts';
 
 const timeout = 4_000;
 type DeliveryField = keyof typeof deliverySchema.fields;
+type DeliveryCase = TypedWorkbookCase<typeof deliverySchema>;
 type LocationField = 'country' | 'city';
 
-function sourceError(data: WorkbookCase, field: DeliveryField, message: string): Error {
+function sourceError(data: DeliveryCase, field: DeliveryField, message: string): Error {
   const { file, sheet, row } = data.source;
   return new Error(`${file} / ${sheet} / row ${row} / ${field} / ${data.caseId}: ${message}`);
-}
-
-function fieldValue(data: WorkbookCase, field: DeliveryField): string | null | undefined {
-  const value = data.values[field];
-  if (value == null || typeof value === 'string') return value;
-  throw sourceError(data, field, '配送字段应为文本');
 }
 
 function deliveryForm(page: Page): Locator {
@@ -34,17 +33,15 @@ async function selectedCode(control: Locator): Promise<string | null> {
 
 async function selectLocation(form: Locator, field: LocationField, code: string | null): Promise<void> {
   const control = locationControl(form, field);
-  await control.click({ timeout });
   const options = form.getByTestId(`${field}-options`);
   const option = options.getByRole('option').and(options.getByTestId(`${field}-${code ?? 'clear'}`));
-  await option.click({ timeout });
-  await expect(control).toHaveAttribute('data-value', code ?? '', { timeout });
+  await chooseAsync(control, option, code ?? '', timeout);
 }
 
-async function fillDelivery(page: Page, data: WorkbookCase, progress: Progress): Promise<void> {
+async function fillDelivery(page: Page, data: DeliveryCase, progress: Progress): Promise<void> {
   const form = deliveryForm(page);
-  const country = fieldValue(data, 'country');
-  const city = fieldValue(data, 'city');
+  const country = data.values.country;
+  const city = data.values.city;
 
   if (country !== undefined || city !== undefined) {
     progress('delivery.fill.location');
@@ -66,8 +63,7 @@ async function fillDelivery(page: Page, data: WorkbookCase, progress: Progress):
     let currentCity = cityBefore;
     if (country !== undefined && country !== countryBefore) {
       await selectLocation(form, 'country', country);
-      await expect(cityControl).toHaveAttribute('data-value', '', { timeout });
-      currentCity = await selectedCode(cityControl);
+      currentCity = await clearedValue(cityControl, timeout);
       progress('delivery.fill.country-cascade', {
         country: { before: countryBefore, after: country },
         city: { before: cityBefore, after: currentCity },
@@ -83,50 +79,57 @@ async function fillDelivery(page: Page, data: WorkbookCase, progress: Progress):
   }
 
   for (const field of ['profile_id', 'scheduled_at', 'instructions'] as const) {
-    const input = fieldValue(data, field);
+    const input = data.values[field];
     if (input === undefined) continue;
     const entered = input ?? '';
     progress(`delivery.fill.${field}`, { value: entered });
     const control = form.getByTestId(field);
-    await control.fill(entered, { timeout });
-    await expect(control).toHaveValue(entered, { timeout });
+    await textValue(control, entered, timeout);
   }
 }
 
-export const deliveryModule: PageModule = {
+async function readDeliveryForm(page: Page) {
+  const form = deliveryForm(page);
+  return {
+    country: await selectedCode(locationControl(form, 'country')),
+    city: await selectedCode(locationControl(form, 'city')),
+    profile_id: await form.getByTestId('profile_id').inputValue(),
+    scheduled_at: await form.getByTestId('scheduled_at').inputValue(),
+    instructions: await form.getByTestId('instructions').inputValue(),
+  };
+}
+
+async function seedDelivery(page: Page, data: DeliveryCase, progress: Progress): Promise<SeedOutcome> {
+  assertSeedInput(data, deliverySchema);
+  const form = deliveryForm(page);
+  const expected = await readDeliveryForm(page);
+  return saveAndReadBack(page, {
+    route: '/delivery', collection: '/api/deliveries',
+    button: form.getByRole('button', { name: 'Save delivery', exact: true }),
+    reference: form.getByTestId('correlation_ref'), expected: { ...expected, status: 'SCHEDULED' },
+  }, progress);
+}
+
+export const deliveryModule = {
   schema: deliverySchema,
+  dataFile: 'data/delivery.xlsx',
   autoSaveNotice: '本地配送页仅在点击 Save delivery 后写入，国家切换会清空当前城市。',
   async open(page, environment) {
-    await page.goto(new URL('/delivery/new', environment.baseUrl).href);
+    await navigate(page, new URL('/delivery/new', environment.baseUrl).href, environment);
+  },
+  async assertReady(page) {
     await expect(deliveryForm(page)).toBeVisible({ timeout });
   },
   fill: fillDelivery,
-};
+  readValues: readDeliveryForm,
+  seed: seedDelivery,
+} satisfies PageModule<typeof deliverySchema>;
 
-export async function submitDelivery(page: Page, data: WorkbookCase, progress: Progress): Promise<string> {
-  progress('delivery.submit', { profile_id: data.values.profile_id, scheduled_at: data.values.scheduled_at });
-  const button = deliveryForm(page).getByRole('button', { name: 'Save delivery', exact: true });
-  await expect(button).toBeEnabled({ timeout });
-  const submissionUrl = new URL('/delivery', page.url()).href;
-  const [receipt] = await Promise.all([
-    page.waitForResponse((response) =>
-      response.request().method() === 'POST' && response.url() === submissionUrl, { timeout }),
-    button.click({ timeout }),
-  ]).catch((cause: unknown) => {
-    throw new Error('配送提交回执未知，先按档案 ID 和预约时间核对。', { cause });
-  });
-  if (receipt.status() >= 400 && receipt.status() < 500) {
-    const alert = page.getByRole('alert');
-    await expect(alert).toBeVisible({ timeout });
-    throw new Error(`配送提交被拒绝（HTTP ${receipt.status()}） ${await alert.innerText()}`);
-  }
-  if (receipt.status() !== 201) throw new Error(`配送提交结果未知（HTTP ${receipt.status()}）`);
-  progress('delivery.read-result', { httpStatus: receipt.status() });
-  const detail = await readDelivery(page).catch((cause: unknown) => {
-    throw new Error('服务端已接受配送，详情读取失败。先按档案 ID 和预约时间核对。', { cause });
-  });
-  await expect(page).toHaveURL(new URL(`/delivery/${encodeURIComponent(detail.id)}`, submissionUrl).href, { timeout });
-  return detail.id;
+export async function submitDelivery(page: Page, data: DeliveryCase, progress: Progress): Promise<string> {
+  const result = await seedDelivery(page, data, progress);
+  if (result.status !== 'created') throw new Error(result.reason);
+  await expect(page.getByTestId('delivery-id')).toHaveText(result.businessId, { timeout });
+  return result.businessId;
 }
 
 export async function readDelivery(page: Page) {

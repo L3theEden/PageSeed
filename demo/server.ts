@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { getOrder, orderForm, searchOrders, storeOrder } from './orders.ts';
 
 type Profile = {
   id: string;
@@ -21,6 +23,7 @@ type Delivery = {
   city: string;
   scheduled_at: string;
   instructions: string;
+  correlation_ref: string;
   status: 'SCHEDULED';
 };
 
@@ -46,6 +49,8 @@ let nextProfile = 1001;
 let nextDelivery = 1001;
 
 const port = Number(process.env.PAGESEED_DEMO_PORT ?? '4173');
+const mockAuth = process.env.PAGESEED_DEMO_AUTH === '1';
+const mockSessions = new Set<string>();
 const assets = {
   '/demo.css': ['text/css; charset=utf-8', await readFile(new URL('./demo.css', import.meta.url))],
   '/demo.js': ['text/javascript; charset=utf-8', await readFile(new URL('./demo.js', import.meta.url))],
@@ -57,7 +62,7 @@ function escapeHtml(value: string | number | boolean): string {
   return String(value).replace(/[&<>"']/g, (character) => entities[character as keyof typeof entities]);
 }
 
-function layout(title: string, body: string, section = ''): string {
+function layout(title: string, body: string, section = '', loadClient = true): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -65,7 +70,7 @@ function layout(title: string, body: string, section = ''): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title} | PageSeed Demo</title>
   <link rel="stylesheet" href="/demo.css">
-  <script src="/demo.js" defer></script>
+  ${loadClient ? '<script src="/demo.js" defer></script>' : ''}
 </head>
 <body>
   <header class="site-header">
@@ -73,6 +78,7 @@ function layout(title: string, body: string, section = ''): string {
     <nav aria-label="Forms">
       <a href="/profile/new"${section === 'profile' ? ' aria-current="page"' : ''}>Profile</a>
       <a href="/delivery/new"${section === 'delivery' ? ' aria-current="page"' : ''}>Delivery</a>
+      <a href="/order/new"${section === 'order' ? ' aria-current="page"' : ''}>Order</a>
     </nav>
   </header>
   <main><h1>${title}</h1>${body}</main>
@@ -128,12 +134,13 @@ function deliveryForm(): string {
       ${locationPicker('country', 'Country', 'US', 'United States')}
       ${locationPicker('city', 'City', 'NYC', 'New York')}
       <label class="full">Instructions<textarea name="instructions" data-testid="instructions">Keep delivery instructions</textarea></label>
+      <label class="full">Correlation reference<input name="correlation_ref" data-testid="correlation_ref"></label>
     </div>
     ${formActions('Save delivery')}
   </form>`, 'delivery');
 }
 
-function details(title: string, kind: 'profile' | 'delivery', rows: [string, string, string | number | boolean][]): string {
+function details(title: string, kind: 'profile' | 'delivery' | 'order', rows: [string, string, string | number | boolean][]): string {
   const fields = rows.map(([label, key, value]) =>
     `<div><dt>${label}</dt><dd data-testid="${kind}-${key}">${escapeHtml(value)}</dd></div>`).join('');
   return layout(title, `<dl class="details">${fields}</dl><a href="/${kind}/new">Create another</a>`, kind);
@@ -161,6 +168,40 @@ function deliveryDetails(delivery: Delivery): string {
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
+}
+
+function redirect(res: ServerResponse, location: string, cookie?: string) {
+  res.writeHead(303, {
+    Location: location,
+    'Cache-Control': 'no-store',
+    ...(cookie ? { 'Set-Cookie': cookie } : {}),
+  });
+  res.end();
+}
+
+function handleDemoAuth(req: IncomingMessage, res: ServerResponse, path: string): boolean {
+  if (!mockAuth || (req.method === 'GET' && ['/health', '/demo.css', '/demo.js'].includes(path))) return false;
+  const token = /(?:^|;\s*)pageseed_demo_auth=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+  if (req.method === 'GET' && path === '/login') {
+    html(res, 200, layout('Demo sign in', `<form method="post" action="/login" data-testid="demo-sign-in">
+      <button type="submit" class="primary">Sign in</button></form>`, '', false));
+    return true;
+  }
+  if (req.method === 'POST' && (path === '/login' || path === '/logout')) {
+    if (req.headers.origin !== `http://${req.headers.host}`) throw new RequestError(403, 'Open the PageSeed Demo to sign in.');
+    if (token) mockSessions.delete(token);
+    if (path === '/logout') redirect(res, '/login', 'pageseed_demo_auth=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax');
+    else {
+      const newSession = randomUUID();
+      mockSessions.add(newSession);
+      redirect(res, '/', `pageseed_demo_auth=${newSession}; Path=/; HttpOnly; SameSite=Lax`);
+    }
+    return true;
+  }
+  if (token && mockSessions.has(token)) return false;
+  if (req.method === 'GET' && !path.startsWith('/api/')) redirect(res, '/login');
+  else json(res, 401, { error: 'Sign in to the demo.' });
+  return true;
 }
 
 function html(res: ServerResponse, status: number, body: string): void {
@@ -271,6 +312,7 @@ function saveDelivery(data: Record<string, unknown>): Delivery {
   const city = requireText(data, 'city');
   const scheduledAt = requireText(data, 'scheduled_at');
   const instructions = requireText(data, 'instructions');
+  const reference = requireText(data, 'correlation_ref');
   if (!profiles.has(profileId)) {
     throw new RequestError(422, 'Profile ID does not exist.');
   }
@@ -286,6 +328,9 @@ function saveDelivery(data: Record<string, unknown>): Delivery {
       !Number.isFinite(scheduled.getTime())) {
     throw new RequestError(422, 'Scheduled at must include a valid date, time and UTC offset.');
   }
+  if (reference && [...deliveries.values()].some(row => row.correlation_ref === reference)) {
+    throw new RequestError(409, 'A delivery already exists for this correlation reference.');
+  }
 
   const delivery: Delivery = {
     id: `D-${nextDelivery++}`,
@@ -294,6 +339,7 @@ function saveDelivery(data: Record<string, unknown>): Delivery {
     city,
     scheduled_at: scheduled.toISOString(),
     instructions,
+    correlation_ref: reference,
     status: 'SCHEDULED',
   };
   deliveries.set(delivery.id, delivery);
@@ -306,6 +352,7 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
   const path = url.pathname;
+  if (handleDemoAuth(req, res, path)) return;
   if (req.method === 'POST') {
     if (path === '/profile') {
       const profile = saveProfile(await formBody(req));
@@ -315,6 +362,12 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (path === '/delivery') {
       const delivery = saveDelivery(await formBody(req));
       json(res, 201, { id: delivery.id });
+      return;
+    }
+    if (path === '/order') {
+      const result = storeOrder(await formBody(req), isCalendarDate);
+      if (result.status !== 201) throw new RequestError(result.status, result.error);
+      json(res, 201, { id: result.order.id });
       return;
     }
     throw new RequestError(404, 'Form not found.');
@@ -335,11 +388,16 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   if (path === '/') {
     html(res, 200, layout('Demo forms', `<ul class="entry-links"><li><a href="/profile/new">Create a profile</a></li>
-      <li><a href="/delivery/new">Schedule a delivery</a></li></ul>`));
+      <li><a href="/delivery/new">Schedule a delivery</a></li><li><a href="/order/new">Create an order</a></li></ul>`));
     return;
   }
   if (path === '/profile/new' || path === '/delivery/new') {
     html(res, 200, path === '/profile/new' ? profileForm() : deliveryForm());
+    return;
+  }
+  if (path === '/order/new') {
+    const requestCode = escapeHtml(url.searchParams.get('request_code') ?? '');
+    html(res, 200, layout('New order', orderForm.replace('name="request_code"', `name="request_code" value="${requestCode}"`), 'order'));
     return;
   }
   if (path === '/api/locations') {
@@ -357,6 +415,26 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const reference = url.searchParams.get('correlation_ref');
     if (!reference) throw new RequestError(400, 'Provide a correlation reference.');
     json(res, 200, { records: findProfiles(reference) });
+    return;
+  }
+  if (path === '/api/deliveries' || path === '/api/orders') {
+    const reference = url.searchParams.get('correlation_ref');
+    if (!reference) throw new RequestError(400, 'Provide a correlation reference.');
+    const records = path === '/api/orders' ? searchOrders(reference) :
+      [...deliveries.values()].filter(row => row.correlation_ref === reference);
+    json(res, 200, { records });
+    return;
+  }
+  const orderPath = /^(\/api\/orders|\/order)\/([\w-]+)$/.exec(path);
+  if (orderPath) {
+    const order = getOrder(orderPath[2] ?? '');
+    if (!order) throw new RequestError(404, 'Order not found.');
+    if (orderPath[1] === '/api/orders') json(res, 200, order);
+    else html(res, 200, details('Order details', 'order', [
+      ['Order ID', 'id', order.id], ['Status', 'status', order.status],
+      ['Priority', 'priority', order.priority], ['Needed on', 'needed-on', order.needed_on],
+      ['Items', 'items', order.items.map(row => `${row.line_no}: ${row.sku} × ${row.quantity}`).join(' · ')],
+    ]));
     return;
   }
 

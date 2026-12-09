@@ -3,13 +3,21 @@
     "uat": {
       "baseUrl": "https://uat.example.invalid/",
       "timeZone": "Asia/Shanghai",
-      "manualLogin": true
+      "manualLogin": true,
+      "role": "tester",
+      "timeoutMs": 15000,
+      "navigationTimeoutMs": 30000,
+      "loginDetection": { "urlPrefix": "https://sso.example.invalid/login" }
     },
     "uat-with-state": {
       "baseUrl": "https://uat.example.invalid/",
       "timeZone": "Asia/Shanghai",
       "manualLogin": false,
-      "storageState": ".auth/internal-uat.json"
+      "role": "tester",
+      "loginUrl": "/",
+      "loginCheckUrl": "/confirmed-form-route",
+      "loginDetection": { "urlPrefix": "https://sso.example.invalid/login" },
+      "storageState": ".auth/internal/uat-with-state.json"
     }
   }
 }

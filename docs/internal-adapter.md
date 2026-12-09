@@ -1,55 +1,39 @@
-# 内部系统接入模板
+# 开发与内部系统接入指南
 
-先准备已授权测试环境的入口、可访问的执行机、测试角色与登录方式、两个页面及脱敏数据。确认编号和日期类型、枚举及联动、真实业务 ID 与读回条件，以及自动保存、通知、审批等提交副作用。写入和负向场景使用允许操作的测试数据。
+先准备已授权测试环境的入口、可访问的 macOS 执行机、测试角色与登录方式、两个页面及脱敏数据。确认编号和日期的类型、枚举及联动、实际业务 ID 与回读条件，还有自动保存、通知、审批等提交副作用。写入和负向场景使用允许操作的测试数据。
 
-## 配置和登录
+## 配置与会话
 
-1. 将 `config/environments.example.json` 复制为 `config/environments.local.json`。填入已获授权的环境 URL 和业务时区。
-2. `manualLogin: true` 时，Fill 和 Seed 都会打开一个专用窗口。完成登录后回到终端按 Enter，模块会在同一会话打开业务页。核实真实 SSO、MFA、VPN、证书、角色隔离和会话过期。
-3. 已有获准复用的 Playwright storage state 时可配置 `storageState: ".auth/internal-uat.json"`。例如在已获准浏览器会话用 Playwright codegen 的 `--save-storage` 生成。文件路径从仓库根目录解析。密码、Cookie 与认证文件留在本机，分享任何 trace 或截图前检查内容。先实测账号状态可以恢复，再用于自动回归。
+将 `config/environments.example.json` 复制为受 Git 忽略的 `config/environments.local.json`。未显式传 `--config` 时，系统会按环境把本机文件叠加到基线。`--config <文件>` 单独读取该文件。URL 和业务时区为必需项。
 
-## 新增模块
+| 配置 | 用途 |
+| --- | --- |
+| `baseUrl`、`timeZone`、`role` | 目标实例、业务时区、已授权角色引用。角色名称不控制服务端权限。 |
+| `loginUrl`、`loginCheckUrl`、`loginDetection` | 登录入口、验证会话的受保护页面，以及登录 URL 前缀或页面标识。用于 `ps login` 和失效提示。 |
+| `manualLogin`、`storageState` | 可为每次运行启用人工登录。默认保存位置是 `.auth/<系统>/<环境>.json`，CLI 保存并校验后，下一次运行会自动读取。认证状态只保存在本机。 |
+| `timeoutMs`、`navigationTimeoutMs`、`slowMo` | 托管页面操作、打开页面和观察节奏。模块可给某些业务控件定义有限等待。 |
+| `channel`、`proxy`、`ignoreHTTPSErrors` | 托管会话可选本机 Chrome/Edge、环境代理、已授权测试证书例外。附着会话沿用浏览器本身的网络设置。 |
+| `cdpUrl` | 本机回环调试端点，附着时可省略显式的 `--cdp`。 |
 
-在 `src/systems/internal/` 新建 `AGENTS.md` 和模块目录。先用授权页面或团队文档核对入口、就绪标记与定位器。参考 `profile/` 的简单字段和 `delivery/` 的异步控件。下面是可复制的局部填写模板，入口与 test ID 需换成实际测试契约。
+在真实测试机实测 VPN、企业证书、代理、SSO/MFA 和角色隔离。会话保存后先验证回放。不同身份应使用不同环境或隔离浏览器，检查 sessionStorage、设备绑定及退出登录对复用的影响。
 
-```ts
-// src/systems/internal/modules/basic/schema.ts
-import type { WorkbookSchema } from '../../../../core/workbook.ts';
-export const schema = {
-  moduleId: 'basic', version: 1, fields: { business_code: 'text' },
-} as const satisfies WorkbookSchema;
-```
-
-```ts
-// src/systems/internal/modules/basic/page.ts
-import { expect } from '@playwright/test';
-import type { PageModule } from '../../../../core/module.ts';
-import { schema } from './schema.ts';
-
-export const basicModule: PageModule = {
-  schema,
-  autoSaveNotice: '上线前填入经环境验证的自动保存与联动行为。',
-  async open(page, environment) {
-    await page.goto(new URL('/confirmed-form-route', environment.baseUrl).href);
-    await expect(page.getByRole('heading', { name: 'Confirmed form title', exact: true })).toBeVisible();
-  },
-  async fill(page, data, progress) {
-    const value = data.values.business_code;
-    if (value === undefined) return;
-    if (value !== null && typeof value !== 'string') throw new Error('business_code 应为文本');
-    const field = page.getByTestId('confirmed-business-code');
-    progress('basic.fill.business_code');
-    await field.fill(value ?? '');
-    await expect(field).toHaveValue(value ?? '');
-  },
-};
-```
-
-在 `src/systems/registry.ts` 注册系统和模块，复制一个样例工作簿，把 `meta` 的模块名与版本、`data` 的字段键和样例值更新为新契约。实际访问前先跑 `validate`，然后用两条代表性数据验证 Fill 接手。
+## 模块开发
 
 ```bash
-npm run ps -- validate --system internal --env uat --config config/environments.local.json --module basic --data data/internal-basic.xlsx --case UAT_001
-npm run ps -- fill --system internal --env uat --config config/environments.local.json --module basic --data data/internal-basic.xlsx --case UAT_001
+npm run ps -- scaffold system internal
+npm run ps -- scaffold module internal basic
+npm run ps -- template init --system internal --module basic --out data/internal/basic.local.xlsx
+npm run ps -- template check --system internal --module basic --data data/internal/basic.local.xlsx
+npm run ps -- doctor --system internal --env uat
+npm run ps -- validate --system internal --env uat --module basic --data data/internal/basic.local.xlsx --case EXAMPLE_001
 ```
 
-只对已确认的保存路径实现 `seed`，在点击前记录能独立查询的键。为成功、明确拒绝和结果未知分别处理。用 Playwright Test 重用两个模块，以已授权的只读接口或详情页核验结果，并断言一个实际业务错误。测试入口先依据真实系统的认证、数据隔离和清理约定配置。
+脚手架创建系统说明、模块、工作簿和测试骨架，输出显式注册所需的导入和映射。完成注册后再执行模板与诊断命令。样板中的 URL、就绪标记、字段和定位器需要替换为已核对的页面事实。
+
+每个模块通过 `schema.ts` 定义字段和版本，`open` 完成托管导航，`assertReady` 只核验当前页面。附着 Fill 会跳过 `open`，因此检查须能独立判定已就绪。提供 `readValues` 即可记录填前填后对照。局部操作保留未提供字段，页面联动要如实上报。用 `sensitive: true` 声明任何应脱敏的输入。
+
+Seed 只实现明确授权的提交路径，提交前记录可以查原单的键。用业务 ID 和实际结果区分成功、拒绝及待确认。需要组合多个模块时在 TypeScript 中显式注册场景。原始工作簿值和场景断言由各自维护人管理。
+
+## 真实试点与交接
+
+本地验证说明见 [本地里程碑验收](local-milestones.md)。真实试点启动后，按 [日常使用指南](daily-use.md) 由一位非开发者在干净的 macOS 环境独立复现，记录安装、登录、Excel 修改、普通及复杂页面、提交、回读、正负向断言和耗时。维护实验分别记录页面改动、模块修复与回归结果。运行结果保存到本地后，先检查业务数据与凭证再共享。
