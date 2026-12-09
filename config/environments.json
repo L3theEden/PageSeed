@@ -1,0 +1,9 @@
+{
+  "demo": {
+    "local": {
+      "baseUrl": "http://127.0.0.1:4173",
+      "timeZone": "Asia/Shanghai",
+      "manualLogin": false
+    }
+  }
+}

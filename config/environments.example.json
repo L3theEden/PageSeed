@@ -1,0 +1,15 @@
+{
+  "internal": {
+    "uat": {
+      "baseUrl": "https://uat.example.invalid/",
+      "timeZone": "Asia/Shanghai",
+      "manualLogin": true
+    },
+    "uat-with-state": {
+      "baseUrl": "https://uat.example.invalid/",
+      "timeZone": "Asia/Shanghai",
+      "manualLogin": false,
+      "storageState": ".auth/internal-uat.json"
+    }
+  }
+}

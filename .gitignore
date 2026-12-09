@@ -1,0 +1,12 @@
+node_modules/
+output/
+test-results/
+playwright-report/
+.playwright-cli/
+.auth/
+.browser/
+.idea/
+*.local.json
+*.local.xlsx
+~$*.xlsx
+.DS_Store
