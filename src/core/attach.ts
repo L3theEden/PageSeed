@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import type { Browser, CDPSession, Page } from '@playwright/test';
 import type { Environment } from './module.ts';
-import { assertAllowedOrigin } from './route.ts';
+import { assertAllowedOrigin, isCleanHashRoute, parseRoutePath, sanitizePathSegments, urlPrivateDetails } from './route.ts';
 
 export type DesktopBrowserChannel = 'chrome' | 'msedge';
 
@@ -179,11 +179,15 @@ function contextKind(target: TargetInfo, contexts: ContextInfo) {
 function displayTargets(targets: TargetInfo[], contexts: ContextInfo) {
   return targets.length ? targets.map(target => {
     const url = webUrl(target.url);
-    let title = target.title;
-    if (url.search) title = title.replaceAll(url.search, '?…');
-    if (url.hash) title = title.replaceAll(url.hash, '#…');
-    title = title.replace(/[\p{C}]/gu, ' ').slice(0, 100);
-    return `  - [${contextKind(target, contexts)}] ${title || '无标题'} · ${url.origin}${url.pathname}${url.search ? '?…' : ''}${url.hash ? '#…' : ''}`;
+    const { pathname, hashPath, hashQuery } = parseRoutePath(url);
+    const details = urlPrivateDetails(url, true).sort((left, right) => right.length - left.length);
+    const title = details.reduce((value, detail) => value.replaceAll(detail, '…'), target.title)
+      .replace(/[\p{C}]/gu, ' ').slice(0, 100);
+    const search = url.search ? '?…' : '';
+    const route = hashPath === undefined ? pathname : sanitizePathSegments(pathname).pathname;
+    const hash = hashPath === undefined ? (url.hash ? '#…' : '') :
+      `#${sanitizePathSegments(hashPath).pathname}${hashQuery === undefined ? '' : '?…'}`;
+    return `  - [${contextKind(target, contexts)}] ${title || '无标题'} · ${url.origin}${route}${search}${hash}`;
   }).join('\n') : '  （无同源网页）';
 }
 
@@ -199,8 +203,12 @@ function matchesPrefix(target: TargetInfo, desired: URL) {
   const actual = webUrl(target.url).href;
   if (!actual.startsWith(desired.href)) return false;
   if (actual === desired.href) return true;
-  return desired.pathname.endsWith('/') && !desired.search && !desired.hash ||
-    '/?#&'.includes(actual[desired.href.length] ?? '');
+  const boundary = actual[desired.href.length];
+  if (desired.hash.startsWith('#/')) {
+    if (isCleanHashRoute(desired) && desired.hash.endsWith('/')) return true;
+    return desired.hash.includes('?') ? boundary === '&' : boundary === '/' || boundary === '?';
+  }
+  return desired.pathname.endsWith('/') && !desired.search && !desired.hash || '/?#&'.includes(boundary ?? '');
 }
 
 async function pageTargets(session: CDPSession): Promise<TargetInfo[]> {
@@ -254,7 +262,9 @@ async function openInContext(
     const page = created ? await playwrightPage(browser, created) : undefined;
     if (page) {
       signal?.throwIfAborted();
-      await page.goto(desired.href, { timeout: timeoutMs, waitUntil: 'domcontentloaded' });
+      await page.goto(desired.href, { timeout: timeoutMs, waitUntil: 'domcontentloaded' }).catch(cause => {
+        throw new Error('无法打开指定表单，请检查页面地址、网络或导航超时。', { cause });
+      });
       return page;
     }
     await delay(60, undefined, { signal });

@@ -44,7 +44,7 @@ npm run ps -- scaffold system <系统名>
 npm run ps -- scaffold module <系统名> <模块名>
 ```
 
-脚手架会生成系统级 `AGENTS.md` / `README.md`、模块级 `schema.ts` / `page.ts` / `README.md`、初始工作簿 `data/<系统名>/<模块名>.xlsx` 与测试骨架 `tests/<系统名>-<模块名>.spec.ts`。模块在 `src/systems/scaffolded-registry.ts` 中通过静态导入显式注册。先运行环境诊断：
+脚手架会生成系统级 `AGENTS.md` / `README.md`、模块级 `schema.ts` / `page.ts` / `README.md`、初始工作簿 `data/<系统名>/<模块名>.xlsx` 与测试骨架 `tests/<系统名>-<模块名>.spec.ts`。模块在 `src/systems/scaffolded-registry.ts` 中通过静态导入显式注册。新模块统一从 [L0 公共入口](../src/core/index.ts) 导入契约和控件原语。先运行环境诊断：
 
 ```bash
 npm run ps -- doctor --system <系统名> --env <环境>
@@ -54,11 +54,11 @@ npm run ps -- doctor --system <系统名> --env <环境>
 
 目标是让业务/QA 在已登录浏览器打开表单后，立即可用 `pageseed fill --url <网址> --case <用例>` 原位填写并保留窗口核对：
 
-1. **定义字段契约（`schema.ts`）**：声明主表 `fields`、明细 `items`、类型（`text` / `number` / `boolean` / `date` / `instant` / `enum` / `multi` / `file`）与枚举 `options`。
+1. **定义字段契约（`schema.ts`）**：声明主表 `fields`、默认明细 `items` 或具名明细 `details`，并配置字段类型和枚举 `options`。用 `defineWorkbookSchema` 的条件校验回调处理字段冲突和条件必填。`validate` 与 `fill` 允许未填完的草稿，`seed` 会合并报告静态和条件必填问题。明细问题可指定 `sheet` 和 `lineNo` 供 CLI 定位 Excel 行。
 2. **补全就绪与填读逻辑（`page.ts`）**：
-   - 填写 `urlPatterns`（精确路径、单段 `*` 或末尾 `/**`）用于按 `--url` 自动选路；
+   - 填写 `urlPatterns` 用于按 `--url` 自动选路，支持 History 路径和 Hash 路径（例如 `/portal/#/form/*/edit`）。`*` 匹配一个非空路径段，末尾 `/**` 匹配后续路径段，`#/` 两侧分别匹配。查询参数不参与匹配；
    - `assertReady(page)` 只核验当前已打开页面是否就绪（不依赖 `open`）；
-   - `fill(page, data, progress)` 复用 `src/core/controls/form.ts` 原语（如 `unique`、`textValue`、`chooseAsync`），跳过未提供字段，保留未指定明细行；
+   - `fill(page, data, progress)` 复用 `src/core/index.ts` 导出的原语（如 `unique`、`textValue`、`chooseAsync`），跳过未提供字段，保留未指定明细行；
    - `readValues(page)` 读回页面实值，支持填前/填后对照与 `--only-empty` 覆盖保护。
 3. **验证工作簿**：执行 `template init/check` 与 `validate`，并在附着浏览器中试填验证。
 
@@ -66,14 +66,14 @@ npm run ps -- doctor --system <系统名> --env <环境>
 
 在 Level 1 基础上完善工程细节与团队自服务能力：
 1. **敏感字段脱敏**：在 `schema.ts` 为敏感输入标注 `sensitive: true`，确保日志、`run.json`、高亮浮层和 `capture` 自动脱敏或跳过。
-2. **精确高亮与局部续填**：实现 `fieldLocator(page, field, lineNo)`、声明 `fillEffects`（保护被父字段联动清空的子字段），并在 `fill` 中上报 `Progress` 的 `started` / `verified` 事件。
+2. **精确高亮与局部续填**：实现 `fieldLocator(page, field, lineNo, detail)`、声明 `fillEffects`（保护被父字段联动清空的子字段），并在 `fill` 中上报 `Progress` 的 `started` / `verified` 事件（具名明细附带 `detail`）。
 3. **页面规范与反采**：实现 `readValidationErrors(page)` 扫描表单可见校验红字；格式化输入使用 `textValue(..., normalizeMoney)` 等归一化回调；使用 `ps capture` 验证手填表单反采为规范工作簿。
 
 ### Level 3：确定性造数与回归级
 
 只有确认提交副作用、重复提交风险及真实只读回读路径后，才进入 Level 3：
 1. **托管导航与造数（`open` + `seed`）**：`open` 负责托管打开页面；`seed` 仅实现明确授权的提交路径，提交前记录可反查原单的键（如 `correlation_ref`），提交后通过业务 ID 真实读回并准确返回 `created` / `rejected` / `unknown`。
-2. **多模块编排与回归**：跨页面传递业务 ID 时在 `src/systems/registry.ts` 注册 `Scenario`；补充 `tests/<系统名>-<模块名>.spec.ts` 验证独立上下文与正负向断言。
+2. **多模块编排与回归**。运行 `npm run ps -- scaffold scenario <系统名> <场景名>` 生成 `src/systems/<系统名>/scenarios/<场景名>.ts` 和 `tests/<系统名>-scenario-<场景名>.spec.ts`，并自动写入静态注册。用 `ps list --system <系统名>` 核对。将模板中的模块名和用例替换为该系统已注册的模块与实际工作簿用例。只在前一步返回 `created` 时将业务 ID 通过 `params` 传给下一步。按需使用不同 `env` 隔离角色。先运行 `ps seed --system <系统名> --scenario <场景名> --dry-run --json` 校验已知步骤。脚手架首步为 Fill，以 Seed 模式执行的步骤需由模块实现 `seed`。在授权环境设置生成测试所用的 `PAGESEED_<SYSTEM>_TEST_URL`，补齐独立上下文、业务读回和正负向断言后验证正式流程。
 
 ---
 
@@ -81,7 +81,7 @@ npm run ps -- doctor --system <系统名> --env <环境>
 
 当由 Coding Agent 负责把一个陌生系统接入 PageSeed 时，按以下固定顺序推进：
 
-1. **读规范**：阅读根目录 [AGENTS.md](../AGENTS.md)、[产品定义与系统化分级](product-definition.md) 及本文档；参考 [demo 订单模块](../src/systems/demo/modules/order/page.ts) 核对最新接口形态。
+1. **读规范**：阅读根目录 [AGENTS.md](../AGENTS.md)、[产品定义与系统化分级](product-definition.md) 及本文档；参考 [demo 订单模块](../src/systems/demo/modules/order/page.ts)（单明细与基础 `seed`）以及 [demo 申报模块](../src/systems/demo/modules/filing-section-a/page.ts) / [多章节场景](../src/systems/demo/filing-flow.ts)（条件校验、`details` 多明细、`inFrame`、多角色 `Scenario`）核对最新接口形态。
 2. **探环境**：检查 `config/environments.local.json` 与 `ps doctor` 状态；使用 `ps login` 或 `ps browser open` 让用户完成一次真实登录并停留在目标表单页。
 3. **采事实**：用 `ps probe --url … --json` 核实路由建议、就绪元素、控件及校验区域。另行核实联动关系（`fillEffects`）、自动保存和有权限验证的读回方式。
 4. **建骨架**：运行 `ps scaffold system/module`，检查生成的静态注册与示例定位器。
@@ -94,11 +94,19 @@ npm run ps -- doctor --system <系统名> --env <环境>
 
 ```bash
 npm run ps -- probe --url http://127.0.0.1:4173/order/new --cdp http://127.0.0.1:9222 --scope form --json
+npm run ps -- probe --url http://127.0.0.1:4173/order/new --cdp http://127.0.0.1:9222 --save output/form-before.json
+# 在浏览器手动触发联动后使用同一网址和范围
+npm run ps -- probe --url http://127.0.0.1:4173/order/new --cdp http://127.0.0.1:9222 --diff output/form-before.json --json
 ```
 
-`probe` 按环境护栏附着到精确匹配的已打开标签页，模块注册前即可使用。`--scope` 将探测限定在顶层文档的指定容器。JSON 提供路由建议、页面标题、表单、控件、原生下拉选项和校验区域结构。当前输入值、选中项和校验文案留在页面中。建议把路由和定位器与真实页面核对后写入模块。
+`probe` 按环境护栏附着到精确匹配的已打开标签页，模块注册前即可使用。它会扫描顶层文档和可见的同源 iframe，跨域 iframe 只标记跳过。`--no-frames` 仅扫描顶层。`--scope` 在顶层匹配容器，并扫描该容器内的同源 iframe。JSON 提供路由建议、标题、表单、控件、原生下拉选项和校验区域结构。Hash 路由的建议会保留 `#/` 结构并用通配符替换动态段，查询值和 OAuth 片段会脱敏。当前输入值、选中项和校验文案留在页面中。用 `--save` 保存结构基线，再用 `--diff` 检查新增、消失、必填或禁用状态和下拉选项的变化。
 
-从 [表单控件助手](../src/core/controls/form.ts) 导入 `choosePortalOption`、`chooseCascade`、`switchValue`、`checkboxGroupValue`、`inFrame` 和 `drawerControl`。这些函数支持异步 Portal、级联面板、开关、复选组、同源 iframe 与具名抽屉。模块仍需提供业务选项、就绪条件和联动规则。
+从 [L0 公共入口](../src/core/index.ts) 导入通用控件原语：
+- **基础与选择**：`unique`、`textValue`、`normalizeMoney`、`chooseAsync`、`choosePortalOption`、`chooseCascade`、`switchValue`、`checkboxGroupValue`、`radioGroupValue`；
+- **富输入与附件**：`fileValue`（支持隐藏 `input[type="file"]` 上传/清空与自定义校验）、`richTextValue`（`contenteditable` / 文本框归一化回读）、`calendarDateValue`（自定义日历面板薄原语）；
+- **容器与明细行**：`inFrame`（同源 iframe）、`drawerControl`、`dialogControl`、`switchTab`、`waitForSettled`、`visibleAlerts`、`ensureDetailRow`、`ensureDetailRowByKey`、`removeDetailRow`。
+
+模块仍需提供业务选项、就绪条件和联动规则。
 
 用 `ps capture` 把一个实际手填过的获准样例保存为标准用例。Level 3 的写入副作用及读回接口仍由接入方在授权测试环境核实。[接入技能](../.agents/skills/pageseed-onboarding/SKILL.md)
 

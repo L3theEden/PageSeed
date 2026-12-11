@@ -5,21 +5,23 @@ import type { Command } from '../args.ts';
 
 export const ledger: Command = async ({ command, arg, values, usageFor }) => {
   usageFor(command === 'inspect' || command === 'export-bundle' ? 2 : 1,
-    command === 'runs' ? ['system', 'module', 'status', 'limit', 'json'] : command === 'clean' ? ['older-than-days', 'apply'] :
+    command === 'runs' ? ['system', 'module', 'status', 'scenario', 'scenario-run', 'limit', 'json'] : command === 'clean' ? ['older-than-days', 'apply'] :
       command === 'export-bundle' ? ['include-screenshot'] : []);
   if (command === 'runs') {
-    for (const name of ['system', 'module', 'status'] as const) {
+    for (const name of ['system', 'module', 'status', 'scenario', 'scenario-run'] as const) {
       if (values[name] !== undefined && !values[name].trim()) throw new Error(`--${name} 不能为空`);
     }
     const limit = values.limit === undefined ? undefined : Number(values.limit);
     if (limit !== undefined && (!/^\d+$/.test(values.limit!) || !Number.isSafeInteger(limit) || limit < 1)) {
       throw new Error('--limit 必须为正整数');
     }
-    const rows = await listRuns({ system: values.system, module: values.module, status: values.status, limit });
+    const rows = await listRuns({ system: values.system, module: values.module, status: values.status,
+      scenario: values.scenario, scenarioRunId: values['scenario-run'], limit });
     if (values.json) show(rows);
-    else console.log(formatTable(['运行 ID', '状态', '模块', '用例', '用例说明', '业务 ID', '查询'],
-      rows.map(row => [row.runId, row.status, row.module, row.caseId, row.caseName, row.businessId, row.lookup]),
-      [64, 18, 24, 28, 32, 26, 45]));
+    else console.log(formatTable(['运行 ID', '状态', '场景', '模块', '用例', '用例说明', '业务 ID', '查询'],
+      rows.map(row => [row.runId, row.status, row.stepIndex === undefined ? row.scenario : `${row.scenario}#${row.stepIndex}`,
+        row.module, row.caseId, row.caseName, row.businessId, row.lookup]),
+      [64, 18, 48, 24, 28, 32, 26, 45]));
   }
   if (command === 'inspect') show(await inspectRun(arg!));
   if (command === 'export-bundle') show(await exportBundle(arg!, values['include-screenshot'] ?? false));

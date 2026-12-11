@@ -1,102 +1,267 @@
-# PageSeed 下一阶段架构重构与提效开发计划
+# PageSeed 下一阶段开发设计方案（Wave 6：场景台账、Hash 路由、L0 公共出口与脚手架升级）
 
-本文档面向负责下一阶段代码实现的开发者与 Coding Agent（如 Codex）。目标是解决当前代码库在**系统解耦、陌生系统极速接入、企业控件适配与日常表格体验**上的核心痛点，将 [内部系统接入指南](internal-adapter.md) 中的“Agent 极速接入工程抓手”落地为可执行的工程交付。
+日期：2026-12-11  
+代码基线：Wave 4–5 本地交付完成（`npm run check` 退出码 `0`，`npm test` **106/106** 通过；历史归档见 [Wave 1–3](archive/next-phase-wave1-3.md) 与 [Wave 4–5](archive/next-phase-wave4-5.md)）  
+运行基线：Node 24+，纯 CLI + TypeScript + Playwright，单 worker、零重试  
+适用对象：负责核心引擎演进的开发者与 Coding Agent（如 Codex）
 
 > [!IMPORTANT]
-> 所有改动必须严格遵守 [产品定义与系统化分级](product-definition.md) 与 [AGENTS.md](../AGENTS.md) 中的 L0–L3 边界、安全护栏、脱敏要求、单 worker 与零重试红线。
->
-> **当前状态**：Wave 1–3 主体研发已由 Codex 交付（`6675678`），本地 69/69 项回归通过（`5bc55f1`），详见[第四节本地交付与验收](#四本地交付与验收)；任务 2.3 的通用网络观测暂缓，待具备授权接口范围与脱敏契约后再评估。
+> 本方案严格遵守 [产品定义与系统化分级](product-definition.md)、[AGENTS.md](../AGENTS.md) 与 [pageseed-dev 技能](../.agents/skills/pageseed-dev/SKILL.md) 的全部红线：
+> - **L0 内核绝对通用**：`src/core/` 与 `src/cli/` 严禁出现任何特定业务系统名、URL 或专有逻辑；
+> - **100% 离线可验证**：所有新增功能均在本地单元测试、本地演示页与独立临时项目脚手架测试中闭环验收；
+> - **向后兼容**：既有 106/106 项测试、既有 History 路由模式、细粒度导入路径、历史无 `scenario` 字段的 `run.json` 全部兼容。
 
 ---
 
-## 一、现状诊断：用户痛点与系统重构点
+## 一、目标与范围
 
-基于对 `src/` 源码核查，当前基线（`1.1.0-rc.1`）在真实多系统推广前存在以下结构性痛点：
+Wave 4–5 补齐了多步/多角色 `Scenario`、条件校验、多明细表、企业控件与 `probe --diff` 后，还有 **4 处高频工程短板**直接影响企业真实 SPA 系统接入与日常排查：
 
-### 1. 架构耦合与单体膨胀（重构重点）
-- **CLI 入口臃肿且隐式回退 `demo`**（[src/cli.ts](../src/cli.ts)）：
-  - `346` 行单文件承载所有命令参数定义、帮助文案、路径解析与执行逻辑，扩展新命令（如 `probe`、`template upgrade`）可维护性差；
-  - `system = values.system ?? 'demo'` 与 `name = values.env ?? 'local'` 存在隐式静默回退，当接入多个真实系统后，漏传参数可能误触 `demo` 而非报错提示。
-- **`run()` 单体函数过重**（[src/core/run.ts](../src/core/run.ts)）：
-  - `461` 行文件中的 `run()` 混杂浏览器拉起/CDP 附着、域护栏监听、同窗交互循环、填前后对比高亮、失败恢复命令生成及日志落盘 6 项职责；
-  - `observe()` 在明细表 `items` 对比分支未透传 `protectedFields`。
-- **脚手架样板滞后 & 手动注册**（[src/core/scaffold.ts](../src/core/scaffold.ts)、[src/systems/registry.ts](../src/systems/registry.ts)）：
-  - `scaffold module` 生成的 `page.ts` 仍为早期极简模板，缺少 `urlPatterns`、`TypedWorkbookCase<typeof schema>`、`FieldProgress` 埋点、`fieldLocator` 与 `readValidationErrors`，导致 Agent 每次都需手动对照 `demo/modules/order` 补写；
-  - 新增系统/模块仍需手工编辑 `src/systems/registry.ts`。
+1. **台账无法按场景聚合排查**：Wave 4 已在每步 `run.json` 中落盘 `scenario: { name, runId, stepIndex }`，但 `ps runs` 尚不支持按 `--scenario` 或 `--scenario-run` 过滤，表格也未展示场景与步骤序号，多步流程遇 `unknown` 或失败时难以一键拉出整条链路。
+2. **业务模块导入路径零散**：新业务模块往往要写 5~6 行 `../../../../core/...` 细粒度相对导入，母版缺少稳定的 L0 公共出口。
+3. **脚手架滞后于 Wave 4–5**：`ps scaffold module` 生成的 `schema.ts` / `page.ts` 仍为旧版（未用 `defineWorkbookSchema`、2 参 `fieldLocator`、多行深层导入），且缺少 `ps scaffold scenario <系统> <场景>` 静态生成与注册能力。
+4. **缺少 Hash 路由（`#/`）SPA 支持**：许多企业内部前端（Vue Router hash 模式、React HashRouter、老版 AngularJS）用 `#/` 区分同一域名下的子页面（如 `https://host/#/filings/123/section/a` 或 `https://host/portal/#/order/new?tab=1`）。当前 `src/core/route.ts` 只匹配 `url.pathname` 且禁止 `urlPatterns` 含 `#`，`probe` 无法推导 `#/` 建议路由且快照校验拒绝 `#`，`last` / 续填建议也会因 `#` 直接回退丢弃。
 
-### 2. 陌生系统通过 Agent 接入慢（核心提效主线）
-- **缺乏只读页面探测能力**：Agent 首次面对陌生业务系统时，没有轻量工具直接从已登录浏览器页采集表单控件清单（`role`/`label`/`name`/`data-testid`/`select` 选项/校验容器），只能人工翻 DevTools 或反复试跑。
-- **现代企业前端控件原语不足**（[src/core/controls/form.ts](../src/core/controls/form.ts)）：
-  - 现有 95 行 helper 偏原生 HTML 与 `data-value` 约定（如 `chooseAsync` 强依赖 `data-value` 属性，`textValue` 强依赖 `.inputValue()`）。
-  - 真实内部系统（Ant Design、Element Plus、Arco Design、iframe 嵌套老系统等）高频痛点——如**挂载在 `document.body` Portal 的异步远程搜索下拉、级联选择、日期范围框、开关/复选组、抽屉弹窗与动态表格行**——缺乏薄原语支撑。
-
-### 3. 日常使用与工作簿维护痛点（用户侧痛点）
-- **模板升级只能手工重填**：`template check` 发现模板版本或列变更后仅提示差异，缺少一键按字段键无损迁移旧 `.xlsx` 数据的命令。
-- **明细行 `items` 灵活性受限**：`--only-empty` 与 `--only`/`--skip` 目前主要面向主表字段，对明细行覆盖保护支持不完整。
-- **台账检索不够聚焦**：`ps runs` 全量列出历史运行，随着使用频次上升，缺少按 `--system`、`--module`、`--status` 过滤。
+### 明确非目标（YAGNI 边界）
+- 本批不涉及 Windows 平台适配或独立 npm 发包；
+- 不改变 `run.json` 既有文件结构与权限（仍为 `0600`）；
+- 不强行重写既有 `src/systems/demo/` 模块的导入路径（保持最小改动面与既有测试零抖动）。
 
 ---
 
-## 二、下一阶段开发批次规划（Wave 1 ~ Wave 3）
+## 二、任务总览（Wave 6）
 
-建议按以下 3 个低耦合批次推进开发，每批均需独立通过 `npm run check` 与全量 `npm test`（单 worker、零重试）。
-
-### Wave 1 · 内核解耦与脚手架对齐（架构地基）
-
-| 任务 | 改动目标与落点 | 验收标准 |
+| 任务 | 核心改动 | 涉及文件 |
 | --- | --- | --- |
-| **1.1 拆分 `src/cli.ts`** | 将命令分发与参数处理拆至 `src/cli/commands/*.ts`（`browser`、`template`、`fill`、`seed`、`capture`、`ledger`、`scaffold`、`info`），`src/cli.ts` 仅保留入口、全局选项校验与异常格式化。 | 全部现有 CLI 命令、参数报错及 `--json` 输出行为与 `1.1.0-rc.1` 100% 一致。 |
-| **1.2 消除隐式 `demo` 回退** | 在 `src/core/environment.ts` 支持 `_defaults.defaultSystem` / `_defaults.defaultEnv`（可选）。当未传 `--url`/`--system` 且注册了非 `demo` 系统又未配默认系统时，明确提示可选系统清单而不是静默进入 `demo`。 | 未配置默认系统且存在真实系统时，`ps cases`/`fill` 等不静默回落 `demo`；显式 `--system demo` 与现有 demo 测试继续全部通过。 |
-| **1.3 拆解 `src/core/run.ts`** | 将 `run()` 拆为内聚 helper 模块：`session-lifecycle.ts`（附着/托管/人工登录）、`origin-guard.ts`（页面与弹窗域拦截）、`fill-loop.ts`（同窗连续填写）、`recovery.ts`（失败进度与 `--only` 续填建议）。同步修复 `observe()` 明细表 `protectedFields` 透传。 | 外部 `run()` 签名与 `RunReport` 结构兼容，既有回归全绿。 |
-| **1.4 升级 `scaffold` 模板与系统注册** | 更新 `src/core/scaffold.ts` 中 `page.ts` 样板（预置 `urlPatterns`、`TypedWorkbookCase<typeof schema>`、`FieldProgress`、`fieldLocator`、`readValidationErrors`）；将静态 `src/systems/registry.ts` 改进为约定目录自动发现或由 `scaffold` 幂等维护生成注册表（保留显式类型安全）。 | `ps scaffold module` 生成的骨架无需对照 demo 复制即可直接支撑 `urlPatterns`、`capture`、`--only-empty` 与高亮定位。 |
+| **6.1 `ps runs` 场景串联检索与展示** | `listRuns` 支持 `scenario` / `scenarioRunId` 过滤、`--scenario-run` 按 `stepIndex` 升序排列、表格新增「场景」列与 `--json` 场景字段 | `src/core/ledger.ts`、`src/cli/commands/ledger.ts`、`src/cli/args.ts` |
+| **6.2 L0 内核公共导出入口** | 新增 `src/core/index.ts` 聚合导出面向业务适配层的全部稳定类型、契约、路由与控件原语 | 新增 `src/core/index.ts` |
+| **6.3 `ps scaffold` 对齐 Wave 4–5** | 升级 `scaffold module` 样板（`src/core/index.ts` + `defineWorkbookSchema` + 4 参 `fieldLocator`）；新增 `ps scaffold scenario <系统> <场景>` 及 `scaffolded-registry.ts` 幂等静态注册 | `src/core/scaffold.ts`、`src/cli/commands/scaffold.ts`、`src/cli/commands/info.ts`、`src/cli/args.ts`、`src/systems/scaffolded-registry.ts`、`src/systems/registry.ts` |
+| **6.4 Hash 路由（`#/`）全链路支持** | `urlPatterns` / `matchesPageUrl` / `resolveByUrl` 原生支持 `#/` 子路由与 `parseRoutePath` 助手；`probe` / `probe-snapshot` 支持 `#/` 建议路由与脱敏；`attach` / `last-run` / `recovery` 安全兼容无查询串的 `#/` 路由 | `src/core/route.ts`、`src/core/probe.ts`、`src/core/probe-snapshot.ts`、`src/core/attach.ts`、`src/core/last-run.ts`、`src/core/recovery.ts` |
 
 ---
 
-### Wave 2 · Agent 极速接入工程抓手（核心提效主线）
+## 三、详细设计（可直接按此编码）
 
-| 任务 | 改动目标与落点 | 验收标准 |
-| --- | --- | --- |
-| **2.1 只读页面探针 `ps probe`** | 新增 `src/core/probe.ts` 与 CLI 命令 `pageseed probe (--url <网址> \| --url-clip) [--cdp <端点>] [--incognito] [--scope <css>] [--json]`。<br>复用 `attach.ts` 与 `assertAllowedOrigin()` 域护栏，连接已打开页面后**纯只读**提取：URL pathname 建议、页面主标题/`heading`、可见表单与控件列表（`tag`、`role`、`label`、`name`、`data-testid`、`placeholder`、`type`、`required`、`disabled`、原生 `<select>` options 文本与值、可见校验告警区特征）。**严格脱敏**：不读取或输出已填入的敏感字段实值（或默认仅采控件元数据不采业务值）。 | 在 demo（`profile` / `delivery` / `order`）及真实页面测试中，一次调用输出结构化控件元数据 JSON，Agent 可据此直接推导 `schema.ts` 与 `page.ts` 初稿。 |
-| **2.2 企业高频 UI 控件原语库扩展** | 扩充 `src/core/controls/`（可按语义拆分 `select.ts`、`date.ts`、`overlay.ts`、`table.ts` 并由 `form.ts` 统一导出）：<br>1. `choosePortalOption`：支持点击触发器后在 `page` 根层级（Portal/Popper）定位可见下拉列表，输入检索并按显示文本/属性校验选中；<br>2. `chooseCascade`：多级级联点击与异步面板等待；<br>3. `switchValue` / `checkboxGroupValue`：开关与多选组封装；<br>4. `inFrame` / `drawerControl`：iframe 与抽屉容器作用域封装。所有原语继续保留 `unique()` 反歧义报错。 | 新增控件单测与浏览器集成测试，覆盖 Portal 异步搜索下拉、级联面板、抽屉与 iframe 场景。 |
-| **2.3 只读接口与联动线索辅助（可选增强）** | 评估为 `ps probe` 或独立只读模式提供 `--watch-changes`（人工操作时只读观测哪些控件发生级联清空、以及触发了哪些同域 XHR/Fetch 路径与响应 ID 字段名，**严禁落盘请求体/Cookie/Token/业务明文**），辅助 Agent 快速补全 `fillEffects` 与 Level 3 `seed` 读回线索。 | 仅输出脱敏后的字段联动关系图与只读 API 路径模式，不包含任何业务实值与认证头。 |
+### 6.1 `ps runs` 场景串联检索与展示
+
+#### 1. 内核层（`src/core/ledger.ts`）
+- 扩展 `RunRecord` 接口：
+  ```ts
+  scenario?: {
+    name: string;
+    runId: string;
+    stepIndex: number;
+  };
+  ```
+- 扩展 `RunFilters`：
+  ```ts
+  export type RunFilters = {
+    system?: string;
+    module?: string;
+    status?: string;
+    scenario?: string;
+    scenarioRunId?: string;
+    limit?: number;
+  };
+  ```
+- 参数校验：
+  - 若提供 `filters.scenarioRunId`，复用既有 `runIdPattern` 校验格式，无效时明确抛错（`--scenario-run 格式无效`）；
+  - 若提供 `filters.scenario` 为空串或纯空白，明确抛错（`--scenario 不能为空`）。
+- 过滤与排序规则：
+  - `listRuns` 返回项新增可选字段：`scenario?: string`、`scenarioRunId?: string`、`stepIndex?: number`（仅当 `run.json` 含合法 `scenario` 元数据时填充；历史无 `scenario` 字段的 `run.json` 保持完全兼容，不传场景筛选时照常列出，传了 `scenario` 或 `scenarioRunId` 时跳过）；
+  - 当过滤条件包含 `scenarioRunId` 时，先收集该 `scenarioRunId` 下匹配的全部步骤，**按 `stepIndex` 升序排列**（若同序则按 `runId` 升序），**再应用 `limit` 截断**，确保排查时一眼看到第 1 步 → 第 N 步的真实执行链路；
+  - 未传 `scenarioRunId` 时，保持现有按 `runId`（时间戳）降序排列并在匹配后应用 `limit` 的行为不变；
+  - 遇到不可读记录时，只要传入了 `system` / `module` / `scenario` / `scenarioRunId` 或非 `'记录不可读'` 的 `status`，即跳过该不可读项。
+
+#### 2. CLI 层（`src/cli/args.ts`、`src/cli/commands/ledger.ts`）
+- `src/cli/args.ts`：
+  - `settings` 新增 `'scenario-run': { type: 'string' }`；
+  - 更新 `usage` 中 `runs` 帮助行：
+    `runs [--system <系统>] [--module <模块>] [--status <状态>] [--scenario <场景>] [--scenario-run <场景运行ID>] [--limit <数量>]`
+- `src/cli/commands/ledger.ts`：
+  - `runs` 允许选项新增 `'scenario'`、`'scenario-run'`；
+  - 校验 `--scenario` / `--scenario-run` 非空（去除首尾空白校验，且 `scenarioRunId` 由 `listRuns` 校验格式）；
+  - 终端表格新增「场景」列（置于「模块」之前或之后均可，推荐：`['运行 ID', '状态', '场景', '模块', '用例', '用例说明', '业务 ID', '查询']`），当记录含 `scenario` 时渲染为 `${row.scenario}#${row.stepIndex}`（无 `stepIndex` 时仅显示 `row.scenario`），非场景运行显示为空；
+  - `--json` 输出完整返回项数组（含 `scenario`、`scenarioRunId`、`stepIndex`，与既有字段 100% 向后兼容）。
 
 ---
 
-### Wave 3 · 用户高频痛点收口
+### 6.2 L0 内核公共导出入口（`src/core/index.ts`）
 
-| 任务 | 改动目标与落点 | 验收标准 |
-| --- | --- | --- |
-| **3.1 模板平滑升级 `ps template upgrade`** | 在 `src/core/template.ts` 新增升级逻辑，支持 `pageseed template upgrade --module <模块> --from <旧.xlsx> --out <新.xlsx>`：按字段键迁移 `data` 与 `items` 数据至当前 `schema` 新模板（保留 `case_id`、`case_name`、`enabled` 与前导零文本格式），列出新增列与废弃列告警，原工作簿只读不改写。 | 跨版本工作簿升级后可直接通过 `template check` 与 `validate`，零数据丢失。 |
-| **3.2 `items` 明细保护与匹配增强** | 扩展 `fill-selection.ts` 与 `run.ts`：支持 `--only-empty` 对明细行已填单元格的保护；评估通过可选唯一业务键（如 `sku`）辅助定位明细行。 | 明细行在 `--only-empty` 下保留页面既有非空单元格，并准确体现在 `page.comparison`。 |
-| **3.3 `ps runs` 筛选与环境初始化** | `runs` 命令增加 `--system`、`--module`、`--status`、`--limit` 筛选参数；评估新增 `ps env init` 交互/参数化生成 `config/environments.local.json` 模板片段与本机 Chrome 端口检查提示。 | 可一键筛选历史 `unknown` / `failed` 记录排查问题。 |
+#### 目标
+为 `src/systems/<system>/` 下的页面模块、场景脚本与模块测试提供单一、清晰、系统无关的 L0 公共导入入口，同时保持现有细粒度路径（`src/core/workbook.ts`、`src/core/controls/form.ts` 等）100% 兼容。
+
+#### 导出清单（纯 re-export，不含任何运行时副作用）
+1. **契约与工作簿（来自 `./workbook.ts`）**：
+   - 值：`defineWorkbookSchema`、`loadWorkbook`、`selectCase`、`applyOverrides`、`assertSeedInput`、`assertCaseValid`、`fieldSpec`、`WorkbookInputError`、`WorkbookValidationError`
+   - 类型：`CaseValidationIssue`、`CaseValidationMode`、`DetailSchema`、`FieldDefinition`、`FieldKind`、`FieldOption`、`FieldValue`、`TypedWorkbookCase`、`WorkbookCase`、`WorkbookItem`、`WorkbookLocation`、`WorkbookOptions`、`WorkbookSchema`
+2. **页面模块与运行结果（来自 `./module.ts`、`./run.ts`）**：
+   - 类型：`Environment`、`FieldProgress`、`PageModule`、`PageValues`、`Progress`、`SeedOutcome`、`RunResult`
+3. **导航与路由助手（来自 `./environment.ts`、`./route.ts`）**：
+   - 值：`navigate`、`parseRoutePath`、`matchesPageUrl`
+4. **场景编排（来自 `./scenario.ts`）**：
+   - 类型：`Scenario`、`ScenarioContext`、`ScenarioStepOptions`、`ScenarioReport`
+   - 值：`runScenario`
+5. **通用控件原语（来自 `./controls/form.ts`）**：
+   - `export * from './controls/form.ts'`（完整包含 `unique`、`textValue`、`normalizeSpaces`、`normalizeMoney`、`visibleAlerts`、`waitForSettled`、`switchTab`、`switchValue`、`checkboxGroupValue`、`radioGroupValue`、`chooseAsync`、`choosePortalOption`、`chooseCascade`、`clearedValue`、`fileValue`、`richTextValue`、`calendarDateValue`、`dialogControl`、`drawerControl`、`inFrame`、`ensureDetailRow`、`ensureDetailRowByKey`、`removeDetailRow`）。
+
+#### 边界红线
+- **禁止**从 `src/core/index.ts` 导出底层内部实现（如 `origin-guard.ts`、`session-lifecycle.ts`、`xlsx-append.ts`、`attach.ts`、`redact.ts` 内部函数），防止业务适配层绕过引擎护栏。
 
 ---
 
-## 三、Codex 实施约束（必读）
+### 6.3 `ps scaffold` 对齐 Wave 4–5（模块样板升级 + `scaffold scenario`）
 
-1. **分级边界不破**：`src/core/` 绝对禁止写入任何具体业务系统（包括 `demo`）的 URL、字段或判断分支；测试样板继续隔离在 `demo/`、`src/systems/demo/` 与 `tests/`。
-2. **安全护栏零妥协**：任何新增的附着命令（如 `ps probe`）必须先走 `assertAllowedOrigin()`（`blockedOrigins` 优先于 `allowedOrigins`）再发 CDP 探查，禁止绕过域名白名单。
-3. **脱敏与只读优先**：`ps probe` 默认不输出控件内已填实值；所有运行台账、日志、错误信息经过 `createRedactor` 脱敏。
-4. **测试纪律**：保持 `playwright.config.ts` 单 worker 与零重试配置；每完成一个子任务先跑受影响 spec，交付前跑通 `npm run check` 与全量 `npm test`。
+#### 涉及文件
+- 修改：`src/core/scaffold.ts`、`src/cli/commands/scaffold.ts`、`src/cli/commands/info.ts`、`src/cli/args.ts`、`src/systems/scaffolded-registry.ts`、`src/systems/registry.ts`
 
-## 四、本地交付与验收
+#### 1. 升级 `scaffold module` 生成样板
+- **`schema.ts`**：改用 `defineWorkbookSchema` 并从 `../../../../core/index.ts` 导入：
+  ```ts
+  import { defineWorkbookSchema } from '../../../../core/index.ts';
 
-本阶段实现提交为 `6675678`。现行使用方式见 [日常使用指南](daily-use.md)，模块适配见 [内部系统接入指南](internal-adapter.md)。
+  export const schema = defineWorkbookSchema({
+    moduleId: '<moduleName>',
+    version: 1,
+    fields: {
+      business_code: { kind: 'text', label: '业务编号' },
+    },
+    // 按需添加 details: { <明细表名>: { label: '...', fields: { ... } } } 与第二个参数 validateCase 条件校验回调。
+  });
+  ```
+- **`page.ts`**：
+  - 统一从 `../../../../core/index.ts` 导入 `navigate`、`textValue`、`unique`、`visibleAlerts` 以及类型 `PageModule`、`TypedWorkbookCase`；
+  - `fieldLocator` 升级为 4 参形态：
+    `fieldLocator: (page, field, _lineNo, _detail) => field === 'business_code' ? businessCode(page) : undefined,`
+  - 保留既有占位符字面量（`'/confirmed-form-route/${moduleName}'`、`'Confirmed form title'`、`'confirmed-business-code'`），保证既有 `tests/scaffold.spec.ts` 字符串替换断言与回归行为 100% 兼容。
+- **`tests/<system>-<module>.spec.ts`**：从 `../src/core/index.ts` 导入 `loadWorkbook`、`selectCase`。
 
-| 任务 | 实测结果 |
+#### 2. 新增 `ps scaffold scenario <系统> <场景>`
+- **CLI 语法（`src/cli/args.ts`、`src/cli/commands/scaffold.ts`）**：
+  - `usage` 更新为：`scaffold system <系统> | scaffold module <系统> <模块> | scaffold scenario <系统> <场景>`
+  - `scaffold` 命令支持 `arg === 'system' | 'module' | 'scenario'`：`system` 需 3 个位置参数，`module` 与 `scenario` 均需 4 个位置参数，均校验 `checkName` slug 规则；`scenario` 先通过 `requireSystem(root, systemPath, system)` 确认系统目录已存在。
+- **生成文件清单**：
+  1. `src/systems/<system>/scenarios/<scenario>.ts`：
+     - 导出 `export const scenario: Scenario = async ctx => { ... };`
+     - 从 `../../../core/index.ts` 导入类型 `Scenario`；
+     - 样板内容保持最小、无硬编码虚假业务 ID，并明确给出接入提示：
+       - 示例展示 `ctx.step({ module: '<first-module>', caseId: ctx.caseId ?? 'EXAMPLE_001', overrides: ctx.overrides, params: ctx.params })`（带注释提示替换为本系统已注册模块名）；
+       - 演示 `if (first.exitCode || ctx.dryRun || ctx.mode === 'fill') return first.exitCode;`（天然兼容 `dryRun` 与 R1 `fill --scenario`）；
+       - 注释示例展示前一步 `outcome?.status === 'created'` 后通过 `params` 透传业务 ID 及按需传 `env` 切换角色。
+  2. `tests/<system>-scenario-<scenario>.spec.ts`：
+     - 独立 Playwright 测试骨架，使用 `PAGESEED_${SYSTEM}_TEST_URL` 环境变量门控（未配置时 `test.skip`），导入 `scenario` 作为类型检查锚点。
+  3. 自动更新 `src/systems/scaffolded-registry.ts` 并返回包含该注册文件路径的 `ScaffoldResult`。
+- **静态注册演进（`src/systems/scaffolded-registry.ts` + `src/systems/registry.ts`）**：
+  - `src/systems/scaffolded-registry.ts` 由脚手架统一维护两个显式静态数组（同一把文件锁 `.lock` + 原子临时文件 rename，彻底避免并发写入冲突）：
+    ```ts
+    // 由 ps scaffold module / scenario 维护，模块与场景通过上方的静态导入显式注册。
+    import type { PageModule } from '../core/module.ts';
+    import type { Scenario } from '../core/scenario.ts';
+
+    export const scaffoldedModules: readonly (readonly [string, PageModule])[] = [
+    ];
+
+    export const scaffoldedScenarios: readonly (readonly [string, string, Scenario])[] = [
+    ];
+    ```
+  - 解析器 `updatedRegistry` 兼容读取现有空模板（仅含 `scaffoldedModules` 的旧格式可平滑升级写入双数组，但若检测到用户手工添加的非脚手架代码仍严格报错拒绝覆盖！）；
+  - `modules` 与 `scenarios` 均按 `system/name` 字典序稳定排序，重名时报错拒绝覆盖；
+  - 并发执行 `scaffold module` 与 `scaffold scenario` 时，共享同一锁路径与互斥重试语义（与既有 `tests/scaffold.spec.ts` 并发测试机制对齐）。
+- **`src/systems/registry.ts` 合并注册**：
+  - 将 `registeredScenarios` 初始化为 `demo` 既有场景（`profile-delivery`、`filing-flow`），随后遍历 `scaffoldedScenarios` 合并进 `registeredScenarios`，若同一 `<system>/<name>` 重复注册直接抛错 `场景 ${system}/${name} 重复注册`。
+- **`src/cli/commands/info.ts`（`ps list` 边界处理）**：
+  - 若某系统已通过 `scaffold scenario` 注册了场景但尚未注册模块（只出现在 `scenarios` 中、尚未出现在 `systems` 中），`ps list` 汇总系统集合应取 `[...new Set([...systems.keys(), ...scenarios.keys()])]`；当系统暂无模块时，`--json` 正常返回 `modules: []` 与 `scenarios: [...]`，终端表格输出一行占位行（模块列为空）以便用户看到已注册的场景。
+
+---
+
+### 6.4 Hash 路由（`#/`）全链路支持
+
+#### 背景与核心语义
+企业内部 SPA 常见形如 `https://host/#/filings/123/section/a`、`https://host/portal/#/filings/123/section/a?tab=1` 的 Hash 路由（Vue Router hash 模式 / React HashRouter / AngularJS）。需要全链路无缝支持，同时**绝不削弱对 OAuth `#access_token=...` 或查询参数泄露的既有防线**。
+
+#### 1. 路由解析与 `urlPatterns` 匹配（`src/core/route.ts`）
+- **新增公开助手 `parseRoutePath(value: string | URL)`**（同步由 `src/core/index.ts` 导出）：
+  ```ts
+  export interface ParsedRoutePath {
+    pathname: string;      // 如 '/' 或 '/portal/'
+    hashPath?: string;     // 仅当 url.hash 以 '#/' 开头时存在，已去掉前导 '#' 与 hash 内 '?' 及后续查询串，如 '/filings/123/section/a'
+    hashQuery?: string;    // hash 内 '?' 及后续部分（如有）
+    routePath: string;     // 若有 hashPath 为 `${pathname}#${hashPath}`，否则为 pathname
+  }
+  ```
+- **升级 `urlPatterns` 匹配规则（`matchesUrlPattern(url, pattern)`，供 `resolveByUrl` 与 `matchesPageUrl` 共用）**：
+  - **普通 History 模式 pattern（不含 `#`）**：如 `'/order/new'`、`'/filing/*/section/a'`、`'/apply/**'`，行为与既有 100% 一致——只匹配 `url.pathname`（继续兼容页内锚点如 `/order/new#section-2`；且**不会**静默匹配 `'/#/order/new'`，避免 History 根路径 `'/'` 与 Hash 子路由误撞）。
+  - **Hash 路由 pattern（含恰好一个 `#/`）**：如 `'/#/filings/*/section/a'`、`'/portal/#/filings/**'`、`'/portal#/order/new'`：
+    - 校验规则：pattern 必须以 `'/'` 开头，不允许 `?` 或 `\`，最多包含 1 个 `#`，且 `#` 后必须紧跟 `'/'`（拒绝裸锚点 pattern 如 `'/order/new#top'`）；
+    - 将 pattern 在 `#` 处拆分为 `pathPattern` 与 `hashPattern`（均复用现有 `matchesPath` 段级校验，各自支持精确段、`*` 与末尾 `/**`）；
+    - 匹配条件：目标 URL 的 `url.pathname` 匹配 `pathPattern`，**且**目标 URL 必须存在 `hashPath`（即 `url.hash.startsWith('#/')`）并匹配 `hashPattern`（已自动忽略 hash 内部 `?tab=1` 查询串）。
+  - 这样 `ps fill --url`、`ps capture --url`、附着 `fill --scenario`（`src/core/run.ts:210` 的 `matchesPageUrl`）全部原生支持 `#/` 路由自动选路！
+
+#### 2. 只读探针与快照校验（`src/core/probe.ts`、`src/core/probe-snapshot.ts`）
+- **`routeMetadata(url)`（`src/core/probe.ts`）**：
+  - 抽离通用段脱敏函数 `sanitizePathSegments(path)`（仅保留符合 `/^(?:[a-z][a-z_-]{0,31}|v[0-9]{1,3})$/i` 或空段的静态段，其余 ID/动态段在 `pathname` 中替换为 `…`、在 `urlPattern` 中替换为 `*`）；
+  - 当目标 URL 含 `hashPath`（`url.hash.startsWith('#/')`）时：
+    - `pathname` 输出 `${sanitizedPathname}#${sanitizedHashPath}`（如 `'/#/filings/…/section/a'` 或 `'/portal/#/filings/…/section/a'`）；
+    - `urlPattern` 输出 `${patternPathname}#${patternHashPath}`（如 `'/#/filings/*/section/a'`，可直接复制写进模块的 `urlPatterns`！）；
+  - **`requestDetails` 脱敏细化（`src/core/probe.ts:63`）**：
+    - 对 `#/` Hash 路由：将 hash 内部查询串及其所有参数值、以及 hash 路径中的非静态动态段（如 `12345`、`FLG-0001`）加入 `requestDetails` 脱敏，不把普通静态路由词误抹除；
+    - 对非 `#/` 片段（如 `#token=xyz`）：维持原逻辑将整个 `url.hash` 加入 `requestDetails` 脱敏。
+- **快照 Schema 校验（`src/core/probe-snapshot.ts:60-61`）**：
+  - 将 `pathname` 与 `urlPattern` 正则扩展为允许可选的 `#/` 后缀：
+    - `pathname`: `/^\/[a-z\d_…/-]*(?:#\/[a-z\d_…/-]*)?$/i`
+    - `urlPattern`: `/^\/[a-z\d_*/-]*(?:#\/[a-z\d_*/-]*)?$/i`
+  - 保证 `#/` 页面的 `probe --save` 与 `probe --diff` 完整通过校验。
+
+#### 3. 附着提示、快捷复跑与续填命令（`src/core/attach.ts`、`src/core/last-run.ts`、`src/core/recovery.ts`）
+- **`src/core/attach.ts`**：
+  - `matchesPrefix`：补充对 `#/` 末尾斜杠前缀的支持（当 `desired.hash.startsWith('#/') && desired.hash.endsWith('/') && !desired.hash.includes('?')` 且 `!desired.search` 时允许前缀匹配，与 `pathname.endsWith('/')` 对称）；
+  - `displayTargets`：当标签页是 `#/` Hash 路由时，在多标签歧义提示中展示经脱敏的路由轮廓（如 `#/filings/…/section/a` + 若含 hash 查询串则追加 `?…`），而非一律折叠成不透明的 `#…`（普通非 `#/` 片段仍保持 `#…`），既防泄密又能让用户分辨同一 SPA 下的不同子页签。
+- **`src/core/last-run.ts` & `src/core/recovery.ts`**：
+  - 定义安全的无查询 Hash 路由判定 `isCleanHashRoute(url: URL)`：`!url.search && url.hash.startsWith('#/') && !/[?=]/.test(url.hash)`（严格排除 OAuth `#access_token=...`、任何 `=` 键值片段、以及 `?` 查询串）；
+  - `last-run.ts` 的 `normalize`：当 `url` 不含 `?`、且无 `#` 或满足 `isCleanHashRoute(page)` 时允许保留 `page.href` 供 `ps last` 复跑；若含 `?`、`=` 或非 `#/` 片段，继续严格拒存并清除旧记录；
+  - `recovery.ts`：当失败页是干净的 `#/` 路由（满足 `isCleanHashRoute(url)`）时，续填建议直接输出 `--url <url>`；含查询串或非 `#/` 片段时继续回落到 `--url-clip`。
+
+---
+
+## 四、自动化验收测试矩阵
+
+| 测试文件 | 必测覆盖点 |
 | --- | --- |
-| 1.1 CLI 拆分 | 入口负责解析、命令分发与错误格式化。通过原有 CLI、全局命令、JSON、预览、同窗填写、跨模块造数和台账回归。 |
-| 1.2 显式环境选择 | 独立项目注册两个系统后，省略系统会提示可用系统。显式选中 Demo 和配置默认试点系统两条路径均通过。已有包含 `local` 和 `auth` 的显式配置继续按基线环境名选择。 |
-| 1.3 执行拆分 | 会话、来源护栏、填写循环和续填提示分别由内核模块负责。托管会话复用、附着跨域阻断、失败续填及脱敏回归通过。 |
-| 1.4 脚手架 | 生成的页面骨架通过静态注册，完成工作簿校验、网址推断、原位填写、高亮和页面反向采值。验证写入失败回滚、可重试及并发新增时保留两条注册项。 |
-| 2.1 只读探针 | 验证员工档案、配送、订单页面，以及只有环境配置、尚未注册模块的测试系统。实际 `probe --json` 在原标签页返回控件结构。测试确认未读取业务输入值，未发起业务请求，未获授权的来源在 CDP 连接之前拦截。 |
-| 2.2 企业控件 | 浏览器测试覆盖 Portal 异步搜索、重复选项拦截、级联面板、开关和复选组，以及同源 iframe 内具名抽屉。 |
-| 3.1 模板升级 | 同一份由 Microsoft Excel for Mac 保存的 `.xlsx` 在隔离的 v2 模块契约下通过 `template upgrade`、`template check` 和 `validate`。前导零、日期、`0`、`false` 与用例说明保留，源文件 SHA-256 一致。自动化另验证明细、草稿、附件路径、废弃列归档和已有文件保护。[本机 Excel 验证](../output/acceptance/next-phase-native-xlsx/result.json) |
-| 3.2 明细保护 | `--only-empty` 按 `line_no` 保留已填明细单元格，保留手填物料和数量 `0`，并在 `page.comparison` 记录保护结果。歧义行号会拒绝执行。物料编号可能变化或重复，业务键匹配留待有稳定唯一键的适配验证。 |
-| 3.3 台账与环境 | `runs` 的系统、模块、状态筛选可叠加，匹配后按新到旧限制条数。`env init` 输出可合并的本机配置片段，提示用 `doctor` 检查 Chrome 调试端口。 |
+| `tests/phase-cli.spec.ts`（扩展）或新增 `tests/ledger-scenario.spec.ts` | 1. 跑通真实 `filing-flow`（或 `profile-delivery`）场景生成多步 `run.json` 后：`ps runs --scenario <name> --json` 精确返回该场景所有步骤；<br>2. `ps runs --scenario-run <scenarioRunId> --json` 严格按 `stepIndex` 升序返回整条链路（而非倒序），叠加 `--status` / `--limit` 行为正确；<br>3. 终端表格输出含「场景」列并显示 `<name>#<stepIndex>`；<br>4. 兼容旧无 `scenario` 字段的 `run.json`（不筛场景时正常列出，筛场景时跳过）；<br>5. 非法 `--scenario-run` 格式与空 `--scenario` 报错拦截。 |
+| `tests/scaffold.spec.ts`（扩展） | 1. 既有 3 项脚手架测试全绿（验证 `scaffold module` 升级到 `src/core/index.ts`、`defineWorkbookSchema` 与 4 参 `fieldLocator` 后仍通过从模板到附着填写/采值全链路）；<br>2. 独立临时项目中运行 `scaffold system pilot` → `scaffold module pilot intake` → `scaffold scenario pilot intake-flow`：验证生成文件、静态注册进 `scaffolded-registry.ts`、`ps list --json` 显示新场景、替换为已注册模块后 `ps seed --scenario intake-flow --dry-run --json` 成功执行；<br>3. 仅创建系统与场景（无模块）时 `ps list --json` 正常返回场景；<br>4. 重名场景、系统不存在、手工篡改 `scaffolded-registry.ts` 安全拒绝覆盖；<br>5. 并发执行 `scaffold module` 与 `scaffold scenario` 后两条静态注册项均完整保留，晚期失败可安全回滚。 |
+| `tests/hash-route.spec.ts`（新增） | 1. `parseRoutePath` / `matchesPageUrl` / `resolveByUrl`：验证 `'/#/filings/*/section/a'`、`'/portal/#/filings/**'`、hash 内含 `?tab=1` 查询串、History 路由与 Hash 路由互不误撞、裸锚点 pattern（如 `'/a#top'`）与多 `#` 报错拦截；<br>2. `probe` + `probe --save` + `probe --diff`：对 `#/` 子路由页面正确推导 `pathname: '/#/…'` 与 `urlPattern: '/#/*/…'`，脱敏动态 ID 与 hash 查询值，快照校验与 diff 正常通过；<br>3. `last-run` & `recovery`：干净 `#/` 路由（如 `http://127.0.0.1:4180/#/order/new`）可正常写入 `last` 并输出 `--url` 续填；含 `#/order/new?token=secret` 或 `#access_token=abc` 严格拒存 `last` 且续填回退 `--url-clip`；<br>4. `attach` 歧义提示展示脱敏后的 `#/` 路由路径而非裸 `#…`，且 `#/` 末尾斜杠前缀匹配正常。 |
 
-已评估 2.3 的可选联动观察。通用网络观察留待有经批准的接口范围和稳定的路径脱敏契约后推进。当前接入流程通过页面探针和人工操作核实字段联动。
+---
 
-各批使用 Node 24.23.0、单 worker、零重试执行 `npm run check` 与 `npm test`。Wave 1 与 Wave 2 从文档基线 `64983f8` 隔离出相应的累积代码，分别通过 **56/56** 和 **62/62**。Wave 3 的干净 Git 副本从提交 `6675678` 安装依赖并复跑，通过 **69/69**，`npm audit --omit=dev` 报告 0 项漏洞。Node 26.0.0 工作区也通过 69 项测试。[Wave 1 本机日志](../output/acceptance/next-phase-wave1.txt) · [Wave 2 本机日志](../output/acceptance/next-phase-wave2.txt) · [Node 24 干净副本日志](../output/acceptance/next-phase-clean-node24.txt)
+## 五、Codex 实施约束与验收门禁
 
-真实内部系统的登录、控件与提交读回仍需在授权试点环境验证。试点所需材料及交接流程见 [内部系统接入指南](internal-adapter.md#5-真实试点与交接)。
+1. **按顺序实施**：`6.4`（Hash 路由基础，使 `parseRoutePath` 同步进入 `index.ts`）→ `6.2`（`src/core/index.ts`）→ `6.1`（`ps runs` 场景检索）→ `6.3`（`ps scaffold` 对齐与 `scaffold scenario`），完成后同步核对帮助文案和 `docs/daily-use.md` / `docs/internal-adapter.md`。
+2. **严守分级红线**：`src/core/` 与 `src/cli/` 不得出现 `demo`、`filing` 或具体业务词；保持 `playwright.config.ts` 单 worker 与零重试；`#/` 路由绝不得放行 OAuth `#access_token=...` 或查询参数泄露到 `last-run`、日志或探针快照。
+3. **验证命令与汇报要求**：
+   - 先运行受影响定向测试：
+     ```bash
+     npx playwright test tests/hash-route.spec.ts tests/v11-safety-routing.spec.ts tests/phase-cli.spec.ts tests/scaffold.spec.ts tests/probe-wave5.spec.ts
+     ```
+   - 全部完成后运行全量门禁并记录实际通过数：
+     ```bash
+     npm run check
+     npm test
+     ```
+   - 在本节末尾补充 **六、本地验收记录**（记录日期、Node 版本、命令结果与通过数）。
+
+## 六、本地验收记录
+
+2026-12-11 在 macOS arm64、Node v24.23.0 和 Playwright Chromium 上完成。实施顺序为 6.4 → 6.2 → 6.1 → 6.3，两组测试均为单 worker、零重试、零跳过、零不稳定用例。
+
+| 门禁 | 实际结果 | 本地证据 |
+| --- | --- | --- |
+| 第五节所列 `npx playwright test` 定向命令 | **27/27 通过**，41.6 秒。Hash 路由 6 项、域护栏 5 项、场景台账与 CLI 6 项、脚手架 6 项、同源 iframe 探针 4 项 | `output/playwright/wave6-targeted-report.json`、`output/acceptance/wave6-targeted.log` |
+| `npm run check` | `tsc --noEmit` 退出码 `0` | `output/acceptance/wave6-check.log` |
+| `npm test` | **118/118 通过**，约 2 分钟 | `output/playwright/wave6-full-report.json`、`output/acceptance/wave6-full.log` |
+
+- **6.4 Hash 路由**。在本地 Chromium 验证 `fill --url` 与 `capture --url` 自动选路、结构快照保存与差异比较、标签歧义提示、精确复跑和续填。含查询值或 OAuth 片段时，续填使用 `--url-clip`，`last` 拒存。用混合编码和填写中切换 Hash 的用例核对日志、台账及探针输出。禁止来源在连接 CDP 前拦截，跨域重定向后无法写入。
+- **6.2 公共入口**。核对 `src/core/index.ts` 的 36 个运行时导出与原模块实现一致，域护栏、会话、附着、底层脱敏与 XLSX 追加保留在内部路径。生成模块和场景的类型检查通过。导出检查见 `output/acceptance/wave6-public-api.log`。
+- **6.1 场景台账**。本地 `profile-delivery` 两个步骤均创建并读回业务记录，配送记录关联第一步返回的档案 ID。实际 `run.json` 权限为 `0600`。场景名筛选、场景运行 ID、同序排序、状态与数量叠加、异常元数据及旧台账均已覆盖。
+- **6.3 脚手架**。独立项目验证 `system → module → scenario`、仅场景系统的列表输出、旧注册表升级、重名和手工编辑拒绝覆盖、模块和场景并发注册及晚期失败回滚。生成样板的首步为 Fill，替换已注册模块名后可分别用 `seed --scenario … --dry-run` 和 `fill --scenario … --dry-run` 验证工作簿。旧版仅模块注册表的类型检查见 `output/acceptance/wave6-legacy-registry.log`。
+
+本轮验收覆盖本地演示和临时项目。真实内网 SPA、SSO/MFA 与 Windows 留待相应环境验证。

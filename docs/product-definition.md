@@ -23,10 +23,10 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
 
 | 支柱 | 解决的问题 | 关键机制 |
 | --- | --- | --- |
-| **强契约 Excel 数据层** | 表格随手粘贴出错、前导零丢失、明细行难维护 | `WorkbookSchema` 强类型推导、全表中文多错误汇总、`enum` 别名与下拉、`items` 一对多明细、`{{run.id}}`/`{{today±Nd}}` 占位符、`__CLEAR__` 清空、零宽字符/NBSP 检测、`capture` 反向采值 |
-| **附着优先与安全防呆** | SSO/MFA 登录难自动化、误操作生产环境、冲掉手填数据 | 附着已登录/无痕浏览器、按 `--url` 自动反推系统/环境/模块、`allowedOrigins` + `blockedOrigins`（黑名单优先）、`--only-empty` 覆盖保护、`--only`/`--skip` 局部续填 |
-| **薄核心 + 显式注册模块** | 业务逻辑与底层引擎耦合、页面改动波及全局 | `src/core/` 沉淀系统无关的通用原语；页面逻辑收口在 `src/systems/<system>/modules/<module>/` 并显式注册到 `src/systems/registry.ts` |
-| **造数三态对账与脱敏** | 网络超时导致重复下单、敏感业务数据泄露 | `SeedOutcome` 区分 `created` / `rejected` / `unknown`（退出码 `0/1/2`），单 worker 零重试、未知先查询；字段级 `sensitive` 驱动全链路脱敏与诊断包导出 |
+| **强契约 Excel 数据层** | 表格随手粘贴出错、前导零丢失、条件题漏填与多子表难维护 | `WorkbookSchema` 强类型推导、`defineWorkbookSchema` + `validateCase` 条件校验、全表中文多错误汇总、`enum` 别名与下拉、`items` 与多具名 `details` 明细、`{{run.id}}`/`{{today±Nd}}` 占位符、`__CLEAR__` 清空、零宽字符/NBSP 检测、`capture` 反向采值与 `template upgrade` 无损迁移 |
+| **附着优先与安全防呆** | SSO/MFA 登录难自动化、误操作生产环境、冲掉手填数据 | 附着已登录/无痕浏览器、按 `--url`（支持 History 与 `#/` Hash 路由）自动反推系统/环境/模块、`allowedOrigins` + `blockedOrigins`（黑名单优先）、`--only-empty` 主表与明细覆盖保护、`--only`/`--skip` 局部续填、`fill --scenario` 严格 R1 禁提交护栏 |
+| **薄核心 + 显式注册模块** | 业务逻辑与底层引擎耦合、页面改动波及全局 | `src/core/`（经 `src/core/index.ts` 稳定公共入口暴露）沉淀系统无关的通用原语（含 Portal 下拉、级联、单选/复选组、文件上传、富文本、日历面板、同源 iframe 控件、路由解析及 `probe --diff` 探针）；页面模块与场景经 `ps scaffold` 生成并显式注册 |
+| **多步造数三态对账与脱敏** | 网络超时导致重复下单、多角色流程串号、敏感业务数据泄露 | `SeedOutcome` 区分 `created` / `rejected` / `unknown`（退出码 `0/1/2`），单 worker 零重试、未知先查且场景自动熔断；`Scenario` 支持 `params` 透传、同角色会话复用与跨角色 `env` 隔离；`ps runs --scenario` / `--scenario-run` 按步骤串联回查；字段级 `sensitive` 驱动单步与跨步骤全链路脱敏及诊断包导出 |
 
 ---
 
@@ -50,8 +50,8 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
 | 成熟度 | 必须实现的能力 | 交付效果与适用场景 |
 | --- | --- | --- |
 | **Level 1 · 附着填表级** | `schema.ts`、`urlPatterns`、`assertReady`、`fill`、`readValues` | 用户在已登录浏览器打开表单后，即可用 `pageseed fill --url ...` 原位补填、支持 `--only-empty` 防覆盖与填前后对照，完成后人工检查提交。 |
-| **Level 2 · 契约采值与安全级** | `template init/check` 闭环、`sensitive` 敏感字段声明、`fieldLocator`、`readValidationErrors`、`fillEffects`、配套 `capture` 采值与 `FieldProgress` 续填埋点 | 支持业务人员自助维护标准 `.xlsx`、从页面反向采集用例、页面红字提示扫描、失败局部续填与全链路脱敏。 |
-| **Level 3 · 造数与回归级** | `open`（托管导航）、`seed`（提交并按业务 ID 读回，覆盖 `created`/`rejected`/`unknown`）、跨模块 `Scenario`、`tests/<system>-*.spec.ts` | 支持批量自动造数、短流程 E2E 回归与未知状态查询核对。 |
+| **Level 2 · 契约采值与安全级** | `template init/check/upgrade` 闭环、`defineWorkbookSchema`/`validateCase` 条件校验、`sensitive` 敏感字段声明、`fieldLocator`（含 `detail`）、`readValidationErrors`、`fillEffects`、配套 `capture` 采值与 `FieldProgress` 续填埋点 | 支持业务人员自助维护标准 `.xlsx`（含多具名明细表）、离线拦截条件字段冲突、从页面反向采集用例、页面红字提示扫描、失败局部续填与全链路脱敏。 |
+| **Level 3 · 造数与回归级** | `open`（托管导航与 `params`）、`seed`（提交并按业务 ID 读回，覆盖 `created`/`rejected`/`unknown`）、跨模块/多角色 `Scenario`（含 `seed --scenario` 与 R1 `fill --scenario`）、`tests/<system>-<module>.spec.ts` | 支持批量自动造数、动态多步骤/多角色流程编排、短流程 E2E 回归与未知状态熔断核对。 |
 
 ### 3.3 运行动作与安全分级（R0 ~ R2）
 
@@ -67,6 +67,6 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
   - [产品定义与系统化分级](product-definition.md)（本页）
   - [日常使用指南](daily-use.md)（面向业务与 QA）
   - [内部系统接入与 Agent 极速适配指南](internal-adapter.md)（面向开发与 Agent）
-  - [下一阶段架构重构与提效开发计划](next-phase-plan.md)（已完成 Wave 1–3 本地开发交付与 69/69 项验收，含当前基线说明）
+  - [下一阶段开发设计方案（Wave 6）](next-phase-plan.md)（已完成 Wave 6 本地开发交付与 118/118 项验收；历史验收归档见 [Wave 1–3](archive/next-phase-wave1-3.md) · [Wave 4–5](archive/next-phase-wave4-5.md)）
 - **项目级 Agent Skills（`.agents/skills/`）**：参考模块化 Skill 规范拆分为 `pageseed-onboarding`（陌生系统接入）、`pageseed-workbook`（Excel 契约与采值）与 `pageseed-dev`（内核开发与重构护栏）。
 - **归档文档（`docs/archive/`）**：保留历史版本的路线图、缺口分析、版本开发规格与阶段性验收记录，供追溯参考，不作为当前产品方向指导。

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { FilingRequestError, serveFilings } from './filings.ts';
+import type { FilingRole } from './filings.ts';
 import { getOrder, orderForm, searchOrders, storeOrder } from './orders.ts';
 
 type Profile = {
@@ -50,10 +52,13 @@ let nextDelivery = 1001;
 
 const port = Number(process.env.PAGESEED_DEMO_PORT ?? '4173');
 const mockAuth = process.env.PAGESEED_DEMO_AUTH === '1';
-const mockSessions = new Set<string>();
+type MockRole = Exclude<FilingRole, 'local'>;
+const mockRoles = new Set<MockRole>(['general', 'admin', 'dept-a', 'dept-b']);
+const mockSessions = new Map<string, MockRole>();
 const assets = {
   '/demo.css': ['text/css; charset=utf-8', await readFile(new URL('./demo.css', import.meta.url))],
   '/demo.js': ['text/javascript; charset=utf-8', await readFile(new URL('./demo.js', import.meta.url))],
+  '/filings.js': ['text/javascript; charset=utf-8', await readFile(new URL('./filings.js', import.meta.url))],
 } as const;
 
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -79,6 +84,7 @@ function layout(title: string, body: string, section = '', loadClient = true): s
       <a href="/profile/new"${section === 'profile' ? ' aria-current="page"' : ''}>Profile</a>
       <a href="/delivery/new"${section === 'delivery' ? ' aria-current="page"' : ''}>Delivery</a>
       <a href="/order/new"${section === 'order' ? ' aria-current="page"' : ''}>Order</a>
+      <a href="/filing/new"${section === 'filing' ? ' aria-current="page"' : ''}>Filing</a>
     </nav>
   </header>
   <main><h1>${title}</h1>${body}</main>
@@ -179,21 +185,42 @@ function redirect(res: ServerResponse, location: string, cookie?: string) {
   res.end();
 }
 
-function handleDemoAuth(req: IncomingMessage, res: ServerResponse, path: string): boolean {
-  if (!mockAuth || (req.method === 'GET' && ['/health', '/demo.css', '/demo.js'].includes(path))) return false;
-  const token = /(?:^|;\s*)pageseed_demo_auth=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+function mockToken(req: IncomingMessage) {
+  return /(?:^|;\s*)pageseed_demo_auth=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+}
+
+async function signInRole(req: IncomingMessage): Promise<MockRole> {
+  let encoded = '';
+  req.setEncoding('utf8');
+  for await (const chunk of req) {
+    encoded += chunk;
+    if (encoded.length > 1024) throw new RequestError(413, 'Sign-in selection is too large.');
+  }
+  const role = new URLSearchParams(encoded).get('role') ?? 'general';
+  if (!mockRoles.has(role as MockRole)) throw new RequestError(422, 'Choose a demo role.');
+  return role as MockRole;
+}
+
+async function handleDemoAuth(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+  if (!mockAuth || (req.method === 'GET' && (path === '/health' || Object.hasOwn(assets, path)))) return false;
+  const token = mockToken(req);
   if (req.method === 'GET' && path === '/login') {
     html(res, 200, layout('Demo sign in', `<form method="post" action="/login" data-testid="demo-sign-in">
+      <label>Demo role<select name="role" data-testid="demo-role">
+        <option value="general">General</option><option value="admin">Admin</option>
+        <option value="dept-a">Department A</option><option value="dept-b">Department B</option>
+      </select></label>
       <button type="submit" class="primary">Sign in</button></form>`, '', false));
     return true;
   }
   if (req.method === 'POST' && (path === '/login' || path === '/logout')) {
     if (req.headers.origin !== `http://${req.headers.host}`) throw new RequestError(403, 'Open the PageSeed Demo to sign in.');
+    const role = path === '/login' ? await signInRole(req) : undefined;
     if (token) mockSessions.delete(token);
-    if (path === '/logout') redirect(res, '/login', 'pageseed_demo_auth=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax');
+    if (!role) redirect(res, '/login', 'pageseed_demo_auth=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax');
     else {
       const newSession = randomUUID();
-      mockSessions.add(newSession);
+      mockSessions.set(newSession, role);
       redirect(res, '/', `pageseed_demo_auth=${newSession}; Path=/; HttpOnly; SameSite=Lax`);
     }
     return true;
@@ -352,7 +379,11 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
   const path = url.pathname;
-  if (handleDemoAuth(req, res, path)) return;
+  if (await handleDemoAuth(req, res, path)) return;
+  const role = mockAuth ? mockSessions.get(mockToken(req) ?? '') ?? 'general' : 'local';
+  if (await serveFilings(req, res, url, {
+    role, formBody, html, json, escapeHtml, layout: (title, body) => layout(title, body, 'filing', false),
+  })) return;
   if (req.method === 'POST') {
     if (path === '/profile') {
       const profile = saveProfile(await formBody(req));
@@ -380,7 +411,7 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     json(res, 200, { status: 'ok' });
     return;
   }
-  if (path === '/demo.css' || path === '/demo.js') {
+  if (path === '/demo.css' || path === '/demo.js' || path === '/filings.js') {
     const [contentType, body] = assets[path];
     res.writeHead(200, { 'Content-Type': contentType });
     res.end(body);
@@ -388,7 +419,8 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   if (path === '/') {
     html(res, 200, layout('Demo forms', `<ul class="entry-links"><li><a href="/profile/new">Create a profile</a></li>
-      <li><a href="/delivery/new">Schedule a delivery</a></li><li><a href="/order/new">Create an order</a></li></ul>`));
+      <li><a href="/delivery/new">Schedule a delivery</a></li><li><a href="/order/new">Create an order</a></li>
+      <li><a href="/filing/new">Create a filing</a></li></ul>`));
     return;
   }
   if (path === '/profile/new' || path === '/delivery/new') {
@@ -461,7 +493,7 @@ createServer(async (req, res) => {
   try {
     await serve(req, res);
   } catch (error) {
-    if (error instanceof RequestError) {
+    if (error instanceof RequestError || error instanceof FilingRequestError) {
       json(res, error.status, { error: error.message });
     } else {
       console.error(error);

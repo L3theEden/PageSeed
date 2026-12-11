@@ -32,11 +32,22 @@ function escapeXml(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\r', '&#13;');
 }
 
+const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as const;
+
+function sheetName(value: string): string {
+  return value.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);/g, (_match, entity: string) => {
+    if (entity.startsWith('#x')) return String.fromCodePoint(Number.parseInt(entity.slice(2), 16));
+    if (entity.startsWith('#')) return String.fromCodePoint(Number.parseInt(entity.slice(1), 10));
+    return entities[entity as keyof typeof entities];
+  });
+}
+
 async function sheetPart(zip: JSZip, sheet: string) {
   const workbook = await zip.file('xl/workbook.xml')?.async('string');
   const relationships = await zip.file('xl/_rels/workbook.xml.rels')?.async('string');
   if (!workbook || !relationships) throw new Error('无法定位工作簿数据区，请先另存为标准 XLSX。');
-  const entries = xmlEntries(workbook, 'sheet').map(tag => attributes(tag[1]!)).filter(entry => entry.name === sheet);
+  const entries = xmlEntries(workbook, 'sheet').map(tag => attributes(tag[1]!))
+    .filter(entry => entry.name !== undefined && sheetName(entry.name) === sheet);
   const relationId = entries.length === 1 ? entries[0]?.['r:id'] : undefined;
   const related = xmlEntries(relationships, 'Relationship').map(tag => attributes(tag[1]!))
     .filter(entry => entry.Id === relationId && entry.Type?.endsWith('/worksheet') && !entry.TargetMode);
@@ -190,9 +201,11 @@ export async function appendWorkbookRows(original: Buffer, workbook: Workbook, a
   const fallback = styleOptions(await zip.file('xl/styles.xml')?.async('string'));
   for (const [name, rows] of additions) {
     if (!rows.length) continue;
+    const sheet = workbook.getWorksheet(name);
+    if (!sheet) throw new Error(`工作簿缺少 ${name} 工作表，无法追加采值。`);
     const part = await sheetPart(zip, name);
     const xml = await zip.file(part)!.async('string');
-    zip.file(part, appendXml(xml, workbook.getWorksheet(name)!, rows, Boolean(workbook.properties.date1904), fallback));
+    zip.file(part, appendXml(xml, sheet, rows, Boolean(workbook.properties.date1904), fallback));
   }
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

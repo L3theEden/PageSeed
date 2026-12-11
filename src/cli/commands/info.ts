@@ -12,17 +12,18 @@ import { configuredTarget, executionTarget } from '../target.ts';
 export const list: Command = async ({ values, usageFor }) => {
   usageFor(1, ['system', 'config', 'json']);
   const config = await loadEnvironments(values.config);
-  const rows = [...systems].filter(([id]) => !values.system || id === values.system)
-    .map(([id, modules]) => ({
+  const rows = [...new Set([...systems.keys(), ...scenarios.keys()])].filter(id => !values.system || id === values.system)
+    .map(id => ({
       system: id,
       environments: Object.keys(Object.hasOwn(config, id) ? config[id]! : {}),
-      modules: [...modules].map(([id, module]) => ({ id, dataFile: module.dataFile, seed: Boolean(module.seed) })),
+      modules: [...(systems.get(id) ?? [])].map(([id, module]) => ({ id, dataFile: module.dataFile, seed: Boolean(module.seed) })),
       scenarios: [...(scenarios.get(id)?.keys() ?? [])],
     }));
   if (values.json) show(rows);
   else console.log(formatTable(['系统', '环境', '模块', '样例工作簿', 'Seed', '场景'],
-    rows.flatMap(row => row.modules.map(module => [row.system, row.environments.join(', '),
-      module.id, module.dataFile, module.seed ? '是' : '', row.scenarios.join(', ')]))));
+    rows.flatMap(row => row.modules.length ? row.modules.map(module => [row.system, row.environments.join(', '),
+      module.id, module.dataFile, module.seed ? '是' : '', row.scenarios.join(', ')]) :
+      [[row.system, row.environments.join(', '), '', '', '', row.scenarios.join(', ')]])));
   return 0;
 };
 

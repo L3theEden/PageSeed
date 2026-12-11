@@ -3,7 +3,7 @@ import { link, mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import ExcelJS from 'exceljs';
 import type { Cell, Worksheet } from 'exceljs';
-import { fieldSpec, loadWorkbook, readWorkbookFile } from './workbook.ts';
+import { detailSchemas, fieldSpec, loadWorkbook, readWorkbookFile } from './workbook.ts';
 import type { FieldKind, WorkbookSchema } from './workbook.ts';
 import { assertVisibleWorkbookText, isBlank } from './workbook-fields.ts';
 
@@ -12,6 +12,7 @@ export type TemplateRow = Readonly<Record<string, string | number | boolean | Da
 export interface TemplateExample {
   rows?: readonly TemplateRow[];
   items?: readonly TemplateRow[];
+  details?: Readonly<Record<string, readonly TemplateRow[]>>;
 }
 
 export interface TemplateCheckResult {
@@ -26,7 +27,7 @@ export interface TemplateUpgradeResult {
   file: string;
   previousVersion: number;
   version: number;
-  sheets: { sheet: 'data' | 'items'; rows: number; added: string[]; deprecated: string[] }[];
+  sheets: { sheet: string; rows: number; added: string[]; deprecated: string[] }[];
   warnings: string[];
 }
 
@@ -40,14 +41,12 @@ function styleHeader(sheet: Worksheet) {
   sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF234563' } };
 }
 
-type InputSheet = 'data' | 'items';
-
-function inputColumns(name: InputSheet, fields: WorkbookSchema['fields']) {
-  return ['case_id', ...(name === 'items' ? ['line_no'] : []), 'enabled',
+function inputColumns(name: string, fields: WorkbookSchema['fields']) {
+  return ['case_id', ...(name === 'data' ? [] : ['line_no']), 'enabled',
     ...Object.keys(fields), ...(name === 'data' ? ['case_name'] : [])];
 }
 
-function makeInputSheet(workbook: ExcelJS.Workbook, name: InputSheet, fields: WorkbookSchema['fields'],
+function makeInputSheet(workbook: ExcelJS.Workbook, name: string, fields: WorkbookSchema['fields'],
   rows: readonly TemplateRow[],
 ) {
   const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
@@ -75,6 +74,13 @@ function makeInputSheet(workbook: ExcelJS.Workbook, name: InputSheet, fields: Wo
 
 function createTemplate(schema: WorkbookSchema, example: TemplateExample) {
   if (example.items?.length && !schema.items) throw new Error('此模块无明细表契约，无法写入 items 样例。');
+  const definitions = detailSchemas(schema);
+  const namedExamples = new Map(Object.entries(example.details ?? {}));
+  for (const key of namedExamples.keys()) {
+    if (!definitions.some(detail => !detail.isLegacyItems && detail.key === key)) {
+      throw new Error(`模板样例的工作表 ${key} 未在 details 中声明。`);
+    }
+  }
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'PageSeed';
   const meta = workbook.addWorksheet('meta');
@@ -82,14 +88,19 @@ function createTemplate(schema: WorkbookSchema, example: TemplateExample) {
   meta.addRows([['key', 'value'], ['module_id', schema.moduleId], ['template_version', schema.version]]);
   styleHeader(meta);
   const data = makeInputSheet(workbook, 'data', schema.fields, example.rows ?? [{ case_id: 'EXAMPLE_001', enabled: true }]);
-  const detail = schema.items ? makeInputSheet(workbook, 'items', schema.items.fields, example.items ?? []) : undefined;
+  const details = definitions.map(definition => {
+    const rows = definition.isLegacyItems ? example.items : namedExamples.get(definition.key);
+    return { ...definition, worksheet: makeInputSheet(workbook, definition.sheet, definition.fields, rows ?? []) };
+  });
+  const inputSheetNames = [data.name, ...details.map(detail => detail.sheet)].join(' / ');
   const help = workbook.addWorksheet('help', { views: [{ state: 'frozen', ySplit: 1 }] });
   help.columns = [{ width: 14 }, { width: 23 }, { width: 22 }, { width: 23 }, { width: 18 }, { width: 66 }];
   help.addRows([
     ['工作表', '字段', '名称', '类型', '造数必填', '说明'],
-    ['data / items', 'case_id', '用例标识', '文本', '是', '保持唯一，编号含前导零时必须以文本输入。'],
-    ['data / items', 'enabled', '启用', '布尔值', '否', '留空默认为启用。FALSE 将该行保留为草稿。'],
-    ...(detail ? [['items', 'line_no', '明细顺序', '正整数', '是', '同一用例下不可重复。']] : []),
+    [inputSheetNames, 'case_id', '用例标识', '文本', '是', '主表用例编号唯一，明细表填写对应的主表编号。含前导零时必须以文本输入。'],
+    [inputSheetNames, 'enabled', '启用', '布尔值', '否', '留空默认为启用。FALSE 将该行保留为草稿。'],
+    ...details.map(({ sheet, label }) => [sheet, 'line_no', '明细顺序', '正整数', '是',
+      `${label ? `${label}。` : ''}同一工作表内同一用例的行号不可重复。`]),
     ['data', 'case_name', '用例名称', '文本', '否', '可填写中文说明，用于查看用例和运行记录。'],
   ]);
   styleHeader(help);
@@ -120,7 +131,7 @@ function createTemplate(schema: WorkbookSchema, example: TemplateExample) {
     }
   }
   describeSheet(data, schema.fields);
-  if (detail && schema.items) describeSheet(detail, schema.items.fields);
+  for (const { worksheet, fields } of details) describeSheet(worksheet, fields);
   return workbook;
 }
 
@@ -167,13 +178,13 @@ function oldColumnMap(sheet: Worksheet): Map<number, string> {
     columns.set(column, field);
     seen.add(field);
   });
-  const required = sheet.name === 'items' ? ['case_id', 'line_no'] : ['case_id'];
+  const required = sheet.name === 'data' ? ['case_id'] : ['case_id', 'line_no'];
   const missing = required.filter(field => !seen.has(field));
   if (missing.length) throw new Error(`${sheet.name} 缺少必需列 ${missing.join('、')}。`);
   return columns;
 }
 
-function migrateSheet(name: InputSheet, source: Worksheet | undefined, fields: WorkbookSchema['fields'] | undefined,
+function migrateSheet(name: string, source: Worksheet | undefined, fields: WorkbookSchema['fields'] | undefined,
   from: string, out: string,
 ) {
   const target = fields ? inputColumns(name, fields) : [];
@@ -198,7 +209,7 @@ function migrateSheet(name: InputSheet, source: Worksheet | undefined, fields: W
     });
     const carried: [string, TemplateValue][] = [];
     const caseId = data.get('case_id')?.value ?? null;
-    const lineNo = name === 'items' ? data.get('line_no')?.value ?? null : null;
+    const lineNo = name === 'data' ? null : data.get('line_no')?.value ?? null;
     for (const [field, { value, address }] of data) {
       if (!targetColumns.has(field)) {
         archived.push([name, address, caseId, lineNo, field, value]);
@@ -256,17 +267,28 @@ export async function upgradeTemplate(from: string, out: string, schema: Workboo
   }
   const dataSource = source.workbook.getWorksheet('data');
   if (!dataSource) throw new Error('源工作簿缺少 data 工作表。');
-  const unrecognized = source.workbook.worksheets.filter(sheet => !['meta', 'data', 'items', 'help'].includes(sheet.name));
+  const definitions = new Map(detailSchemas(schema).map(detail => [detail.sheet, detail.fields]));
+  const unknown = source.workbook.worksheets.filter(sheet => !['meta', 'data', 'items', 'help'].includes(sheet.name) && !definitions.has(sheet.name));
+  const retired = unknown.filter(sheet => {
+    const headers = new Set<unknown>();
+    sheet.getRow(1).eachCell(cell => { headers.add(cell.value); });
+    return headers.has('case_id') && headers.has('line_no');
+  });
+  const unrecognized = unknown.filter(sheet => !retired.includes(sheet));
   if (unrecognized.length) throw new Error(`源工作簿包含契约外工作表 ${unrecognized.map(sheet => sheet.name).join('、')}。请先将它们备份到单独工作簿。`);
   const data = migrateSheet('data', dataSource, schema.fields, source.file, file);
-  const itemSource = source.workbook.getWorksheet('items');
-  const items = migrateSheet('items', itemSource, schema.items?.fields, source.file, file);
-  const workbook = createTemplate(schema, { rows: data.rows, items: items.rows });
+  const names = new Set([...definitions.keys(), ...retired.map(sheet => sheet.name)]);
+  if (source.workbook.getWorksheet('items')) names.add('items');
+  const details = [...names].map(name => migrateSheet(name, source.workbook.getWorksheet(name), definitions.get(name), source.file, file));
+  const examples = Object.fromEntries(details.filter(detail => definitions.has(detail.differences.sheet))
+    .map(detail => [detail.differences.sheet, detail.rows]));
+  const { items, ...namedExamples } = examples;
+  const workbook = createTemplate(schema, { rows: data.rows, items, details: namedExamples });
   for (const key of ['description', 'contract']) {
     const value = metadata.get(key);
     if (!isBlank(value)) workbook.getWorksheet('meta')!.addRow([key, value]);
   }
-  const archive = [...archivedHelpRows(source.workbook.getWorksheet('help')), ...data.archived, ...items.archived];
+  const archive = [...archivedHelpRows(source.workbook.getWorksheet('help')), ...data.archived, ...details.flatMap(detail => detail.archived)];
   if (archive.length) {
     const help = workbook.getWorksheet('help')!;
     help.addRow([archiveTitle]).font = { bold: true };
@@ -306,7 +328,7 @@ export async function upgradeTemplate(from: string, out: string, schema: Workboo
   } finally {
     await rm(staging, { force: true });
   }
-  const sheets = [data.differences, ...(itemSource || schema.items ? [items.differences] : [])];
+  const sheets = [data.differences, ...details.map(detail => detail.differences)];
   const warnings = sheets.flatMap(({ sheet, added, deprecated }) => [
     ...(added.length ? [`${sheet} 新增空列：${added.join('、')}。`] : []),
     ...(deprecated.length ? [`${sheet} 废弃列：${deprecated.join('、')}。原值保存在 help 页的迁移归档。`] : []),
@@ -341,7 +363,9 @@ export async function checkTemplate(path: string, schema: WorkbookSchema): Promi
     ['meta', ['key', 'value'], []],
     ['data', ['case_id'], ['enabled', ...Object.keys(schema.fields), 'case_name']],
   ];
-  if (schema.items) expected.push(['items', ['case_id', 'line_no'], ['enabled', ...Object.keys(schema.items.fields)]]);
+  for (const { sheet, fields } of detailSchemas(schema)) {
+    expected.push([sheet, ['case_id', 'line_no'], ['enabled', ...Object.keys(fields)]]);
+  }
   for (const [sheet, required, optional] of expected) {
     const worksheet = workbook.getWorksheet(sheet);
     const expectedColumns = [...required, ...optional];

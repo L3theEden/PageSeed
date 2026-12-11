@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parseCdpEndpoint } from './attach.ts';
+import { isReplayablePageUrl } from './route.ts';
 
 export interface LastRun {
   mode: 'fill' | 'seed';
@@ -35,8 +36,8 @@ function normalize(value: unknown): LastRun | undefined {
   if (mode !== 'fill' || !location(url)) return;
   try {
     const page = new URL(url);
-    // Stripping query/fragment could replay a different form. Do not retain either.
-    if (!['http:', 'https:'].includes(page.protocol) || page.username || page.password || /[?#]/.test(page.href)) return;
+    // Retain the full route only when it has no private URL components.
+    if (!['http:', 'https:'].includes(page.protocol) || page.username || page.password || !isReplayablePageUrl(page)) return;
     result.url = page.href;
     if (cdpUrl !== undefined) {
       if (!location(cdpUrl)) return;

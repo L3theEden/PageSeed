@@ -53,18 +53,125 @@ export function assertAllowedOrigin(value: string | URL, environment: Environmen
   }
 }
 
+export interface ParsedRoutePath {
+  pathname: string;
+  hashPath?: string;
+  hashQuery?: string;
+  routePath: string;
+}
+
+export function parseRoutePath(value: string | URL): ParsedRoutePath {
+  const { pathname, hash } = httpUrl(value, '目标网址');
+  if (!hash.startsWith('#/')) return { pathname, routePath: pathname };
+  const queryStart = hash.indexOf('?');
+  const hashPath = queryStart === -1 ? hash.slice(1) : hash.slice(1, queryStart);
+  return { pathname, hashPath, ...(queryStart !== -1 && { hashQuery: hash.slice(queryStart) }),
+    routePath: `${pathname}#${hashPath}` };
+}
+
+export const staticPathSegmentPattern = /^(?:[a-z][a-z_-]{0,31}|v[0-9]{1,3})$/i;
+const hashValueDelimiter = /[?=]|%(?:25)*(?:3d|3f)/i;
+
+function decodeHashDelimiters(value: string) {
+  return value.replace(/%(?:25)*3d/gi, '=').replace(/%(?:25)*3f/gi, '?').replace(/%(?:25)*26/gi, '&');
+}
+
+export function sanitizePathSegments(path: string) {
+  const segments = path.split('/').map(segment => !segment || staticPathSegmentPattern.test(segment) ? segment : undefined);
+  return {
+    pathname: segments.map(segment => segment ?? '…').join('/'),
+    urlPattern: segments.map(segment => segment ?? '*').join('/'),
+  };
+}
+
+export function isCleanHashRoute(url: URL): boolean {
+  return !url.href.includes('?') && url.hash.startsWith('#/') && !hashValueDelimiter.test(url.hash);
+}
+
+export function isReplayablePageUrl(url: URL): boolean {
+  return !/[?#]/.test(url.href) || isCleanHashRoute(url);
+}
+
+export function urlPrivateDetails(url: URL, includeHashPathIds = false): string[] {
+  const { hashPath, hashQuery } = parseRoutePath(url);
+  const details = new Set<string>();
+  function remember(raw: string) {
+    if (!raw) return;
+    details.add(raw);
+    try {
+      const decoded = decodeURIComponent(raw);
+      details.add(decoded);
+      details.add(encodeURIComponent(decoded));
+      details.add(new URLSearchParams([['', decoded]]).toString().slice(1));
+    } catch {
+      // Preserve malformed encodings as written so they are also removed from output.
+    }
+  }
+  function rememberParams(raw: string) {
+    if (!raw) return;
+    remember(raw);
+    for (const param of raw.slice(1).split('&')) {
+      const equals = param.indexOf('=');
+      if (equals !== -1) remember(param.slice(equals + 1));
+    }
+    for (const value of new URLSearchParams(raw.slice(1)).values()) remember(value);
+  }
+  function rememberHashParams(raw: string) {
+    const normalized = decodeHashDelimiters(raw);
+    for (const candidate of new Set([raw, normalized])) {
+      const equals = candidate.indexOf('=');
+      if (equals === -1) continue;
+      const queryStart = candidate.indexOf('?');
+      rememberParams(queryStart >= 0 && queryStart < equals ? candidate.slice(queryStart) : `?${candidate}`);
+    }
+  }
+
+  rememberParams(url.search);
+  if (hashPath !== undefined) {
+    remember(hashQuery ?? '');
+    rememberHashParams(hashQuery ?? '');
+    for (const segment of hashPath.split('/')) {
+      if ((includeHashPathIds && !staticPathSegmentPattern.test(segment)) || hashValueDelimiter.test(segment)) remember(segment);
+      if (hashValueDelimiter.test(segment)) rememberHashParams(segment);
+    }
+  } else {
+    remember(url.hash);
+    rememberHashParams(url.hash.slice(1));
+  }
+  return [...details];
+}
+
 function matchesPath(pathname: string, pattern: string): boolean {
-  if (!pattern.startsWith('/') || /[?#\\]/.test(pattern)) throw new Error(`模块 urlPatterns 路径无效 ${pattern}`);
   const actual = pathname.slice(1).split('/');
   const segments = pattern.slice(1).split('/');
+  if (segments.some((segment, index) => segment.includes('*') && segment !== '*' &&
+      (segment !== '**' || index !== segments.length - 1))) {
+    throw new Error(`模块 urlPatterns 通配无效 ${pattern}`);
+  }
   return segments.every((segment, index) => {
     const last = index === segments.length - 1;
-    if (segment === '**' && last) return true;
-    if (segment.includes('*') && segment !== '*') throw new Error(`模块 urlPatterns 通配无效 ${pattern}`);
+    if (segment === '**') return true;
     const part = actual[index];
     const matched = segment === '*' ? Boolean(part) : part === segment;
     return matched && (!last || segments.length === actual.length);
   });
+}
+
+function matchesUrlPattern(route: ParsedRoutePath, pattern: string): boolean {
+  const [pathPattern, hashPattern, extra] = pattern.split('#');
+  if (!pathPattern?.startsWith('/') || /[?\\]/.test(pattern) ||
+      (hashPattern !== undefined && !hashPattern.startsWith('/')) || extra !== undefined) {
+    throw new Error(`模块 urlPatterns 路径无效 ${pattern}`);
+  }
+  const matchesOuterPath = matchesPath(route.pathname, pathPattern);
+  if (hashPattern === undefined) return matchesOuterPath && route.hashPath === undefined;
+  const matchesHashPath = matchesPath(route.hashPath ?? '/', hashPattern);
+  return matchesOuterPath && route.hashPath !== undefined && matchesHashPath;
+}
+
+export function matchesPageUrl(value: string, patterns: readonly string[]): boolean {
+  const route = parseRoutePath(value);
+  return patterns.some(pattern => matchesUrlPattern(route, pattern));
 }
 
 export function resolveEnvironmentByUrl(
@@ -105,11 +212,12 @@ export function resolveByUrl(
 ) {
   const url = httpUrl(value, '目标网址');
   const selection = resolveEnvironmentByUrl(url, environments, explicit);
+  const route = parseRoutePath(url);
   const available = systems.get(selection.system);
   if (!available) throw new Error(`系统 ${selection.system} 尚未注册，请检查模块注册表`);
   const modules = [...available].filter(([id, pageModule]) => explicit.module !== undefined
     ? explicit.module === id
-    : (pageModule.urlPatterns ?? []).some(pattern => matchesPath(url.pathname, pattern)));
+    : (pageModule.urlPatterns ?? []).some(pattern => matchesUrlPattern(route, pattern)));
   if (modules.length > 1) {
     throw new Error(`网址匹配多个模块 ${modules.map(([id]) => id).join('、')}，请补充 --module`);
   }

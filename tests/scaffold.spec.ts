@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
@@ -7,16 +7,29 @@ import ExcelJS from 'exceljs';
 import { scaffold } from '../src/core/scaffold.ts';
 
 const exec = promisify(execFile);
+const registryPath = 'src/systems/scaffolded-registry.ts';
+const legacyRegistry = `// 由 ps scaffold module 维护，模块通过上方的静态导入显式注册。
+import type { PageModule } from '../core/module.ts';
 
-test('脚手架在独立项目中生成可接入的骨架，验证从模板到已有标签页原位填写', async ({ playwright, baseURL }, info) => {
-  const root = info.outputPath('temporary-project');
-  await mkdir(root, { recursive: true });
+export const scaffoldedModules: readonly (readonly [string, PageModule])[] = [
+];
+`;
+
+async function temporaryProject(root: string) {
+  await mkdir(join(root, 'config'), { recursive: true });
   await Promise.all([
     cp('src', join(root, 'src'), { recursive: true }),
     cp('package.json', join(root, 'package.json')),
+    cp('tsconfig.json', join(root, 'tsconfig.json')),
     symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir'),
+    writeFile(join(root, 'config/environments.json'), '{}\n'),
   ]);
-  const cli = (...args: string[]) => exec(process.execPath, ['src/cli.ts', ...args], { cwd: root, timeout: 10_000 });
+  return (...args: string[]) => exec(process.execPath, ['src/cli.ts', ...args], { cwd: root, timeout: 10_000 });
+}
+
+test('脚手架在独立项目中生成可接入的骨架，验证从模板到已有标签页原位填写', async ({ playwright, baseURL }, info) => {
+  const root = info.outputPath('temporary-project');
+  const cli = await temporaryProject(root);
   const started = performance.now();
 
   const system = JSON.parse((await cli('scaffold', 'system', 'pilot')).stdout.trim());
@@ -29,10 +42,19 @@ test('脚手架在独立项目中生成可接入的骨架，验证从模板到�
 
   const app = join(root, 'src/systems/pilot/modules/employee-form/page.ts');
   const appSource = await readFile(app, 'utf8');
-  await writeFile(app, appSource
-    .replace('/confirmed-form-route/employee-form', '/profile/new')
+  expect(appSource).toContain("from '../../../../core/index.ts'");
+  expect(appSource).toContain('fieldLocator: (page, field, _lineNo, _detail)');
+  expect(await readFile(join(root, 'src/systems/pilot/modules/employee-form/schema.ts'), 'utf8')).toContain(
+    "import { defineWorkbookSchema } from '../../../../core/index.ts'",
+  );
+  expect(await readFile(join(root, 'tests/pilot-employee-form.spec.ts'), 'utf8')).toContain(
+    "import { loadWorkbook, selectCase } from '../src/core/index.ts'",
+  );
+  const moduleForRoute = (route: string) => appSource
+    .replace('/confirmed-form-route/employee-form', route)
     .replace('Confirmed form title', 'Profile')
-    .replace('confirmed-business-code', 'employee_code'));
+    .replace('confirmed-business-code', 'employee_code');
+  await writeFile(app, moduleForRoute('/profile/new'));
   const registry = await readFile(join(root, 'src/systems/scaffolded-registry.ts'), 'utf8');
   expect(registry).toContain("from './pilot/modules/employee-form/page.ts'");
   const config = join(root, 'config.json');
@@ -84,6 +106,22 @@ test('脚手架在独立项目中生成可接入的骨架，验证从模板到�
     const roundTrip = await cli('validate', ...moduleArgs, '--config', config, '--data', captured,
       '--case', 'CAPTURED_001', '--json');
     expect(JSON.parse(roundTrip.stdout).runs[0].data.values).toEqual({ business_code: '009876' });
+
+    const hashRoute = '/profile/new#/profile/new';
+    const hashUrl = `${baseURL}${hashRoute}`;
+    await writeFile(app, moduleForRoute(hashRoute));
+    await page!.goto(hashUrl);
+    await page!.getByTestId('employee_code').fill('002222');
+    const hashAttach = ['--url', hashUrl, '--cdp', `http://127.0.0.1:${port}`, '--config', config];
+    const hashFill = await cli('fill', ...hashAttach, '--case', 'EXAMPLE_001', '--data', output, '--json');
+    expect(JSON.parse(hashFill.stdout).runs[0]).toMatchObject({ system: 'pilot', module: 'employee-form', status: 'filled' });
+    await expect(page!.getByTestId('employee_code')).toHaveValue('009876');
+    await expect(page!.getByTestId('note')).toHaveValue('独立生成适配的原手填内容');
+    const hashCaptured = join(root, 'hash-captured.xlsx');
+    await cli('capture', ...hashAttach, '--case', 'CAPTURED_HASH', '--out', hashCaptured);
+    const hashRoundTrip = await cli('validate', ...moduleArgs, '--config', config, '--data', hashCaptured,
+      '--case', 'CAPTURED_HASH', '--json');
+    expect(JSON.parse(hashRoundTrip.stdout).runs[0].data.values).toEqual({ business_code: '009876' });
     await info.attach('scaffold-flow', { body: JSON.stringify({ system, module, result: result.stdout,
       elapsedMs: Math.round(performance.now() - started) }), contentType: 'application/json' });
   } finally {
@@ -149,4 +187,131 @@ test('脚手架的晚期写入失败可重试，并发新增模块不会丢失�
     expect(after.split(`./${system}/modules/${name}/page.ts`)).toHaveLength(2);
   }
   expect((await readdir(join(root, 'src/systems'))).sort()).toEqual(['other', 'pilot', 'scaffolded-registry.ts']);
+});
+
+test('独立项目生成场景与测试，替换已注册模块名后可离线预览', async ({}, info) => {
+  const root = info.outputPath('project');
+  const cli = await temporaryProject(root);
+  await cli('scaffold', 'system', 'pilot');
+  await cli('scaffold', 'module', 'pilot', 'intake');
+  const generated = JSON.parse((await cli('scaffold', 'scenario', 'pilot', 'intake-flow')).stdout);
+  const scenarioFile = 'src/systems/pilot/scenarios/intake-flow.ts';
+  const testFile = 'tests/pilot-scenario-intake-flow.spec.ts';
+  expect(generated.files).toEqual(expect.arrayContaining([scenarioFile, testFile, registryPath]));
+  expect(generated.files).toHaveLength(3);
+  const source = await readFile(join(root, scenarioFile), 'utf8');
+  expect(source).toContain("import type { Scenario } from '../../../core/index.ts'");
+  expect(source).toContain('export const scenario: Scenario');
+  expect(source).toContain("module: '<first-module>'");
+  expect(source).toContain("ctx.caseId ?? 'EXAMPLE_001'");
+  expect(source).toContain('overrides: ctx.overrides');
+  expect(source).toContain('params: ctx.params');
+  expect(source).toContain("if (first.exitCode || ctx.dryRun || ctx.mode === 'fill') return first.exitCode;");
+  const testSource = await readFile(join(root, testFile), 'utf8');
+  expect(testSource).toContain('PAGESEED_PILOT_TEST_URL');
+  expect(testSource).toContain('test.skip(');
+  expect(testSource).toContain('src/systems/pilot/scenarios/intake-flow.ts');
+  const registry = await readFile(join(root, registryPath), 'utf8');
+  expect(registry).toContain("from './pilot/modules/intake/page.ts'");
+  expect(registry).toContain("from './pilot/scenarios/intake-flow.ts'");
+  expect((await cli('--help')).stdout).toContain('scaffold scenario <系统> <场景>');
+  expect(JSON.parse((await cli('list', '--json', '--system', 'pilot')).stdout)).toMatchObject([
+    { system: 'pilot', modules: [{ id: 'intake' }], scenarios: ['intake-flow'] },
+  ]);
+
+  await writeFile(join(root, scenarioFile), source.replace("module: '<first-module>'", "module: 'intake'"));
+  const config = join(root, 'environment.json');
+  await writeFile(config, JSON.stringify({ pilot: { local: { baseUrl: 'http://127.0.0.1:1', timeZone: 'UTC' } } }));
+  for (const mode of ['seed', 'fill']) {
+    const { stdout } = await cli(mode, '--system', 'pilot', '--scenario', 'intake-flow', '--config', config,
+      '--dry-run', '--json', '--set', 'business_code=008889');
+    expect(JSON.parse(stdout)).toMatchObject({
+      scenario: 'intake-flow', exitCode: 0, steps: [{
+        module: 'intake', requestedCase: 'EXAMPLE_001', status: 'planned', effectiveData: { values: { business_code: '008889' } },
+      }],
+    });
+  }
+  await exec(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: root, timeout: 10_000 });
+});
+
+test('仅注册场景的系统可列表，旧注册表可升级并保留已有内容', async ({}, info) => {
+  const root = info.outputPath('project');
+  const cli = await temporaryProject(root);
+  const registry = join(root, registryPath);
+  await writeFile(registry, legacyRegistry);
+  await cli('scaffold', 'system', 'pilot');
+  await expect(cli('scaffold', 'scenario', 'missing', 'workflow'))
+    .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('系统 missing 尚未创建') });
+  await expect(cli('scaffold', 'scenario', 'pilot', '../escape'))
+    .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('小写标识') });
+  await expect(cli('scaffold', 'scenario', 'pilot'))
+    .rejects.toMatchObject({ code: 1 });
+  expect(await readFile(registry, 'utf8')).toBe(legacyRegistry);
+  await cli('scaffold', 'scenario', 'pilot', 'workflow');
+  const registered = await readFile(registry, 'utf8');
+  expect(registered).toContain('export const scaffoldedModules');
+  expect(registered).toContain('export const scaffoldedScenarios');
+  expect(JSON.parse((await cli('list', '--json', '--system', 'pilot')).stdout)).toEqual([
+    { system: 'pilot', environments: [], modules: [], scenarios: ['workflow'] },
+  ]);
+  const { stdout } = await cli('list', '--system', 'pilot');
+  expect(stdout).toMatch(/pilot[^\n]*workflow/);
+  await expect(cli('scaffold', 'scenario', 'pilot', 'workflow'))
+    .rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/已存在|已注册/) });
+  await expect(cli('scaffold', 'scenario', 'demo', 'profile-delivery'))
+    .rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/重复注册|已注册|已存在/) });
+  expect(await readFile(registry, 'utf8')).toBe(registered);
+
+  const edited = `${registered}export const userOwned = true;\n`;
+  await writeFile(registry, edited);
+  await expect(cli('scaffold', 'scenario', 'pilot', 'new-workflow'))
+    .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('含有非脚手架生成的内容') });
+  expect(await readFile(registry, 'utf8')).toBe(edited);
+  await expect(stat(join(root, 'src/systems/pilot/scenarios/new-workflow.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(stat(join(root, 'tests/pilot-scenario-new-workflow.spec.ts'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('场景晚期写入可回滚，模块与场景共享注册锁并保留并发条目', async ({}, info) => {
+  const root = info.outputPath('project');
+  const external = info.outputPath('outside-project');
+  await mkdir(root, { recursive: true });
+  await mkdir(external, { recursive: true });
+  await scaffold('system', 'pilot', undefined, root);
+  const registry = join(root, registryPath);
+  const baseline = legacyRegistry.replaceAll('\n', '\r\n');
+  await writeFile(registry, baseline);
+
+  const lock = `${registry}.lock`;
+  await writeFile(lock, 'owner', { flag: 'wx' });
+  const concurrent = [['module', 'intake'], ['scenario', 'z-flow']] as const;
+  for (const [kind, name] of concurrent) {
+    await expect(scaffold(kind, 'pilot', name, root)).rejects.toThrow('另一个脚手架正在更新项目');
+  }
+  expect(await readFile(lock, 'utf8')).toBe('owner');
+  await unlink(lock);
+
+  const tests = join(root, 'tests');
+  await symlink(external, tests, 'dir');
+  await expect(scaffold('scenario', 'pilot', 'z-flow', root)).rejects.toThrow('需要普通项目目录');
+  expect(await readFile(registry, 'utf8')).toBe(baseline);
+  expect(await readdir(external)).toEqual([]);
+  expect(await readdir(join(root, 'src/systems/pilot/scenarios'))).toEqual([]);
+  expect((await readdir(join(root, 'src/systems'))).sort()).toEqual(['pilot', 'scaffolded-registry.ts']);
+  await unlink(tests);
+
+  const additions = await Promise.allSettled(concurrent.map(([kind, name]) => scaffold(kind, 'pilot', name, root)));
+  for (const [index, result] of additions.entries()) {
+    if (result.status === 'fulfilled') continue;
+    expect((result.reason as Error).message).toContain('另一个脚手架正在更新项目');
+    const [kind, name] = concurrent[index]!;
+    await scaffold(kind, 'pilot', name, root);
+  }
+  await scaffold('scenario', 'pilot', 'a-flow', root);
+  const merged = await readFile(registry, 'utf8');
+  expect(merged.split("./pilot/modules/intake/page.ts")).toHaveLength(2);
+  expect(merged.split("./pilot/scenarios/z-flow.ts")).toHaveLength(2);
+  expect(merged.split("./pilot/scenarios/a-flow.ts")).toHaveLength(2);
+  expect(merged.indexOf('scenarios/a-flow.ts')).toBeLessThan(merged.indexOf('scenarios/z-flow.ts'));
+  expect((await readdir(tests)).sort()).toEqual(['pilot-intake.spec.ts', 'pilot-scenario-a-flow.spec.ts', 'pilot-scenario-z-flow.spec.ts']);
+  expect((await readdir(join(root, 'src/systems'))).sort()).toEqual(['pilot', 'scaffolded-registry.ts']);
 });

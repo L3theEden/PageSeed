@@ -16,7 +16,7 @@
 - 从 [README.md](README.md) 获取运行命令。修改某个系统或模块前，显式读取 `src/systems/<system>/AGENTS.md`、模块 README、`schema.ts`、`page.ts` 及相关 `tests/`。从根目录开始的会话需要主动打开这些文件。
 - 新页面先确认控件、字段联动、自动保存和验收依据，再新增模块、工作簿、说明和注册项。数据值在 Excel 中维护，字段形态改 schema 和模板，定位变化改页面模块，流程预期改场景，部署参数改环境配置。
 - 新环境先用 `ps doctor` 排查，再按系统约定选择 `ps login` 或本地浏览器附着（`ps browser open` + CDP）。用 `ps scaffold` 新建适配、显式注册，再用 `ps template init/check` 生成及核对工作簿。
-- 已授权的陌生页面先用 `ps probe --url … --json` 查看控件元数据。脚手架在 `src/systems/scaffolded-registry.ts` 维护静态模块注册，业务场景仍在 `src/systems/registry.ts` 注册。
+- 已授权的陌生页面先用 `ps probe --url … --json` 查看控件元数据。脚手架在 `src/systems/scaffolded-registry.ts` 维护模块和场景的静态注册，`src/systems/registry.ts` 负责合并注册项。
 - Fill 完成后保留窗口供人工操作，受 `allowedOrigins`/`blockedOrigins` 保护。Seed 必须读回真实创建结果并区分 `created` / `rejected` / `unknown`，提交结果未知时先查询。Test 上下文独立，断言业务记录或错误。
 - 适配应通过 schema 声明敏感字段（`sensitive: true`）。进度及返回结果通过运行接口记录，页面模块自身避免输出原始业务数据。诊断包分享前人工检查。
 - 先运行受影响的检查，再运行 `npm run check` 和 `npm test`。报告运行命令、实际结果、证据路径和未验证环境。保留单 worker 与零重试。

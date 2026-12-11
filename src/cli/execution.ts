@@ -4,7 +4,7 @@ import { clearLastRun, writeLastRun } from '../core/last-run.ts';
 import { dataError, run } from '../core/run.ts';
 import type { RunReport } from '../core/run.ts';
 import { loadWorkbook } from '../core/workbook.ts';
-import { commaList, show } from './args.ts';
+import { commaList, parseParams, show } from './args.ts';
 import type { CommandContext } from './args.ts';
 import { executionTarget } from './target.ts';
 
@@ -40,11 +40,7 @@ export async function executeCases(context: CommandContext, mode: 'fill' | 'vali
   if (values['copy-id'] && (caseIds.length !== 1 || values.all || values['dry-run'])) {
     throw new Error('--copy-id 仅支持实际执行的单条 Seed');
   }
-  const params = Object.fromEntries((values.param ?? []).map(assignment => {
-    const separator = assignment.indexOf('=');
-    if (separator <= 0) throw new Error('--param 的形式为 参数=值');
-    return [assignment.slice(0, separator), assignment.slice(separator + 1)];
-  }));
+  const params = parseParams(values.param);
   const only = commaList(values.only, '--only');
   const skip = commaList(values.skip, '--skip');
   const selection = only || skip || values['only-empty'] ? { only, skip, onlyEmpty: values['only-empty'] } : undefined;

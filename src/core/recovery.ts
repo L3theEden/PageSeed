@@ -1,6 +1,8 @@
 import { shellWord } from './fill-selection.ts';
 import type { FieldProgress } from './module.ts';
 import type { RunOptions } from './run.ts';
+import { isReplayablePageUrl, urlPrivateDetails } from './route.ts';
+import { detailSchemas, workbookDetailRows } from './workbook.ts';
 import type { WorkbookCase } from './workbook.ts';
 
 function recoveryCommand(options: RunOptions, caseId: string, fields: readonly string[]) {
@@ -10,8 +12,8 @@ function recoveryCommand(options: RunOptions, caseId: string, fields: readonly s
   if (options.selection?.onlyEmpty) args.push('--only-empty');
   if (options.attach) {
     const url = new URL(options.attach.url);
-    if (url.search || url.hash) args.push('--url-clip');
-    else args.push('--url', url.href);
+    if (isReplayablePageUrl(url)) args.push('--url', url.href);
+    else args.push('--url-clip');
     const cdp = new URL(options.attach.cdpUrl);
     if (cdp.protocol === 'ws:' || cdp.protocol === 'wss:') {
       cdp.protocol = cdp.protocol === 'ws:' ? 'http:' : 'https:';
@@ -19,28 +21,53 @@ function recoveryCommand(options: RunOptions, caseId: string, fields: readonly s
     }
     args.push('--cdp', cdp.origin);
     if (options.attach.incognito) args.push('--incognito');
-    if (options.attach.title && !/[\p{C}]/u.test(options.attach.title)) args.push('--title', options.attach.title);
+    const title = options.attach.title;
+    if (title && !/[\p{C}]/u.test(title) && !urlPrivateDetails(url).some(detail => title.includes(detail))) {
+      args.push('--title', title);
+    }
   }
   return args.map(shellWord).join(' ');
 }
 
 export function recoveryProgress() {
   const completed = new Set<string>();
-  let failed: FieldProgress | undefined;
+  const verifiedDetails = new Set<string>();
+  const pending = new Map<string, FieldProgress>();
+  const key = (field: string, lineNo?: number, detail?: string) => JSON.stringify([detail, lineNo, field]);
   return {
-    track(field?: FieldProgress) {
-      if (field?.stage === 'started') failed = field;
-      if (field?.stage === 'verified') {
-        if (field.lineNo === undefined) completed.add(field.field);
-        failed = undefined;
+    track(progress?: FieldProgress) {
+      if (!progress) return;
+      const { field, lineNo, detail, stage } = progress;
+      const location = key(field, lineNo, detail);
+      const main = lineNo === undefined && detail === undefined;
+      const verified = main ? completed : verifiedDetails;
+      const completion = main ? field : location;
+      pending.delete(location);
+      if (stage === 'started') {
+        verified.delete(completion);
+        pending.set(location, progress);
+      } else {
+        verified.add(completion);
       }
     },
     describe(options: RunOptions, caseId: string, effective: WorkbookCase) {
-      const retryField = failed?.lineNo === undefined ? failed?.field : undefined;
+      const failed = [...pending.values()].at(-1);
+      const retryField = failed?.lineNo === undefined && failed?.detail === undefined ? failed?.field : undefined;
       const remaining = Object.keys(effective.values).filter(key => !completed.has(key) && key !== retryField);
       const fields = retryField && Object.hasOwn(effective.values, retryField) ? [retryField, ...remaining] : remaining;
       const command = fields.length ? recoveryCommand(options, caseId, fields) : undefined;
-      return { completed: [...completed], failed, remaining, command };
+      const detailProgress = detailSchemas(options.module.schema).flatMap(detail =>
+        (workbookDetailRows(effective, detail) ?? []).map(row => {
+          const location = detail.isLegacyItems ? undefined : detail.key;
+          const completed: string[] = [];
+          const remaining: string[] = [];
+          for (const field of Object.keys(row.values)) {
+            const fields = verifiedDetails.has(key(field, row.lineNo, location)) ? completed : remaining;
+            fields.push(field);
+          }
+          return { sheet: detail.sheet, lineNo: row.lineNo, completed, remaining };
+        }));
+      return { completed: [...completed], failed, remaining, command, ...(detailProgress.length && { detailProgress }) };
     },
   };
 }

@@ -17,13 +17,16 @@ interface RunRecord {
   outcome?: { businessId?: string; lookup?: string };
   redaction?: { applied: boolean; sensitive: boolean };
   evidence?: string[];
+  scenario?: { name: string; runId: string; stepIndex: number };
   [key: string]: unknown;
 }
 
-type RunFilters = {
+export type RunFilters = {
   system?: string;
   module?: string;
   status?: string;
+  scenario?: string;
+  scenarioRunId?: string;
   limit?: number;
 };
 
@@ -45,22 +48,37 @@ export async function inspectRun(runId: string): Promise<RunRecord> {
 }
 
 export async function listRuns(filters: RunFilters = {}) {
+  if (filters.scenario !== undefined && !filters.scenario.trim()) throw new Error('--scenario 不能为空');
+  if (filters.scenarioRunId !== undefined && !runIdPattern.test(filters.scenarioRunId)) {
+    throw new Error('--scenario-run 格式无效');
+  }
   const results: { runId: string; status: string; module?: string; caseId?: string; caseName?: string;
-    businessId?: string; lookup?: string }[] = [];
+    businessId?: string; lookup?: string; scenario?: string; scenarioRunId?: string; stepIndex?: number }[] = [];
   for (const id of await paths()) {
     try {
-      const { runId, system, module, status, requestedCase, caseName, data, outcome } = await inspectRun(id);
+      const { runId, system, module, status, requestedCase, caseName, data, outcome, scenario } = await inspectRun(id);
+      const scene = scenario && typeof scenario.name === 'string' && scenario.name.trim() &&
+        typeof scenario.runId === 'string' && runIdPattern.test(scenario.runId) &&
+        Number.isSafeInteger(scenario.stepIndex) && scenario.stepIndex > 0 ? scenario : undefined;
       if ((filters.system !== undefined && system !== filters.system) ||
           (filters.module !== undefined && module !== filters.module) ||
-          (filters.status !== undefined && status !== filters.status)) continue;
+          (filters.status !== undefined && status !== filters.status) ||
+          (filters.scenario !== undefined && scene?.name !== filters.scenario) ||
+          (filters.scenarioRunId !== undefined && scene?.runId !== filters.scenarioRunId)) continue;
       results.push({ runId, module, status, caseId: requestedCase, caseName: caseName ?? data?.caseName,
-        businessId: outcome?.businessId, lookup: outcome?.lookup });
+        businessId: outcome?.businessId, lookup: outcome?.lookup,
+        ...(scene && { scenario: scene.name, scenarioRunId: scene.runId, stepIndex: scene.stepIndex }) });
     } catch {
       if (filters.system !== undefined || filters.module !== undefined ||
+          filters.scenario !== undefined || filters.scenarioRunId !== undefined ||
           (filters.status !== undefined && filters.status !== '记录不可读')) continue;
       results.push({ runId: id, status: '记录不可读' });
     }
-    if (filters.limit !== undefined && results.length >= filters.limit) break;
+    if (filters.scenarioRunId === undefined && filters.limit !== undefined && results.length >= filters.limit) break;
+  }
+  if (filters.scenarioRunId !== undefined) {
+    results.sort((left, right) => left.stepIndex! - right.stepIndex! || left.runId.localeCompare(right.runId));
+    return results.slice(0, filters.limit);
   }
   return results;
 }

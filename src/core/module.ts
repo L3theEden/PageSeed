@@ -21,11 +21,18 @@ export interface Environment {
   blockedOrigins?: readonly string[];
 }
 
-export type FieldProgress = { field: string; stage: 'started' | 'verified'; lineNo?: number };
+export type FieldProgress = { field: string; stage: 'started' | 'verified'; lineNo?: number; detail?: string };
 export type Progress = (step: string, detail?: unknown, field?: FieldProgress) => void;
+export type PageDetailRow = Record<string, unknown> & { line_no: number };
 export type PageValues = Record<string, unknown> & {
-  items?: readonly (Record<string, unknown> & { line_no: number })[];
+  items?: readonly PageDetailRow[];
+  details?: Readonly<Record<string, readonly PageDetailRow[]>>;
 };
+
+export function pageDetailRows(values: PageValues, detail: { key: string; isLegacyItems: boolean }): readonly PageDetailRow[] | undefined {
+  if (detail.isLegacyItems) return values.items;
+  if (values.details && Object.hasOwn(values.details, detail.key)) return values.details[detail.key];
+}
 
 export type SeedOutcome =
   | { status: 'created'; businessId: string; evidence: unknown }
@@ -42,7 +49,7 @@ export interface PageModule<S extends WorkbookSchema = WorkbookSchema> {
   assertReady(page: Page): Promise<void>;
   fill(page: Page, data: TypedWorkbookCase<S>, progress: Progress): Promise<void>;
   readValues?(page: Page): Promise<PageValues>;
-  fieldLocator?(page: Page, field: string, lineNo?: number): Locator | undefined;
+  fieldLocator?(page: Page, field: string, lineNo?: number, detail?: string): Locator | undefined;
   readValidationErrors?(page: Page): Promise<string[]>;
   seed?(page: Page, data: TypedWorkbookCase<S>, progress: Progress): Promise<SeedOutcome>;
 }

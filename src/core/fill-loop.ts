@@ -3,22 +3,23 @@ import { selectFill } from './fill-selection.ts';
 import type { ProtectedFillFields } from './fill-selection.ts';
 import { highlightFill } from './highlight.ts';
 import type { FieldComparison } from './highlight.ts';
+import { pageDetailRows } from './module.ts';
 import type { PageModule, PageValues, Progress } from './module.ts';
 import { masked } from './redact.ts';
 import type { createRedactor } from './redact.ts';
 import type { RunOptions } from './run.ts';
-import { fieldSpec } from './workbook.ts';
+import { detailSchemas, fieldSpec, workbookDetailRows } from './workbook.ts';
 import type { WorkbookCase, WorkbookSchema } from './workbook.ts';
 
 function compareFields(fields: WorkbookSchema['fields'], input: WorkbookCase['values'],
-  before: Record<string, unknown>, after: Record<string, unknown>, lineNo?: number,
-  protectedFields?: ReadonlySet<string>): FieldComparison[] {
+  before: Record<string, unknown>, after: Record<string, unknown>, protectedFields?: ReadonlySet<string>,
+  row?: { lineNo: number; detail?: string }): FieldComparison[] {
   return Object.entries(fields).map(([field, specification]) => {
     const value = Object.hasOwn(input, field) ? input[field] : undefined;
     const sensitive = fieldSpec(specification).sensitive;
     const changed = JSON.stringify(before[field]) !== JSON.stringify(after[field]);
     return {
-      field, lineNo,
+      field, ...row,
       action: protectedFields?.has(field) ? '跳过(已有值)' : value === undefined ? '跳过' : value === null ? '清空' : '填写',
       before: sensitive ? masked : before[field],
       after: sensitive ? masked : after[field],
@@ -29,16 +30,23 @@ function compareFields(fields: WorkbookSchema['fields'], input: WorkbookCase['va
 }
 
 function observe(before: PageValues, after: PageValues, data: WorkbookCase, module: PageModule, protectedFields?: ProtectedFillFields) {
-  const summary = compareFields(module.schema.fields, data.values, before, after, undefined, protectedFields?.main);
-  const items = module.schema.items;
-  if (!items || !before.items || !after.items) return summary;
-  const inputs = new Map(data.items?.map(item => [item.lineNo, item.values]));
-  const prior = new Map(before.items.map(item => [item.line_no, item]));
-  const current = new Map(after.items.map(item => [item.line_no, item]));
-  const lineNos = [...new Set([...inputs.keys(), ...prior.keys(), ...current.keys()])].sort((a, b) => a - b);
-  return summary.concat(lineNos.flatMap(lineNo =>
-    compareFields(items.fields, inputs.get(lineNo) ?? {}, prior.get(lineNo) ?? {}, current.get(lineNo) ?? {},
-      lineNo, protectedFields?.items.get(lineNo))));
+  const summary = compareFields(module.schema.fields, data.values, before, after, protectedFields?.main);
+  for (const detail of detailSchemas(module.schema)) {
+    const beforeRows = pageDetailRows(before, detail);
+    const afterRows = pageDetailRows(after, detail);
+    if (!beforeRows || !afterRows) continue;
+    const inputs = new Map(workbookDetailRows(data, detail)?.map(item => [item.lineNo, item.values]));
+    const prior = new Map(beforeRows.map(item => [item.line_no, item]));
+    const current = new Map(afterRows.map(item => [item.line_no, item]));
+    const protectedRows = detail.isLegacyItems ? protectedFields?.items : protectedFields?.details.get(detail.key);
+    const lineNos = [...new Set([...inputs.keys(), ...prior.keys(), ...current.keys()])].sort((a, b) => a - b);
+    for (const lineNo of lineNos) {
+      const row = detail.isLegacyItems ? { lineNo } : { lineNo, detail: detail.key };
+      summary.push(...compareFields(detail.fields, inputs.get(lineNo) ?? {}, prior.get(lineNo) ?? {},
+        current.get(lineNo) ?? {}, protectedRows?.get(lineNo), row));
+    }
+  }
+  return summary;
 }
 
 interface FillAttempt {
@@ -55,12 +63,10 @@ interface FillAttempt {
 export async function fillCase({ page, data, options, assertOrigin, redactor, progress, track, onSelection }: FillAttempt) {
   const { mode, module, selection, noHighlight } = options;
   progress('page.fill');
+  assertOrigin(page.url());
   const before = await module.readValues?.(page);
   assertOrigin(page.url());
-  for (const [key, value] of Object.entries(before ?? {})) redactor.remember(key, value);
-  for (const item of before?.items ?? []) {
-    for (const [key, value] of Object.entries(item)) redactor.remember(key, value);
-  }
+  redactor.rememberPage(before);
 
   const planned = mode === 'fill' ? selectFill(data, module, selection ?? {}, before) : undefined;
   const effective = planned?.effective ?? data;
@@ -71,6 +77,7 @@ export async function fillCase({ page, data, options, assertOrigin, redactor, pr
 
   const after = await module.readValues?.(page);
   assertOrigin(page.url());
+  redactor.rememberPage(after);
   const comparison = before && after ? observe(before, after, effective, module, planned?.protectedFields) : undefined;
   if (comparison) progress('page.comparison', comparison);
   if (mode === 'seed') return;

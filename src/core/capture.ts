@@ -4,11 +4,13 @@ import { chmod, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, writeFi
 import { connectAttachedPage } from './attach.ts';
 import type { AttachOptions } from './attach.ts';
 import { assertAuthenticated } from './environment.ts';
+import { pageDetailRows } from './module.ts';
 import type { Environment, PageModule, PageValues } from './module.ts';
+import { createRedactor } from './redact.ts';
 import { assertAllowedOrigin } from './route.ts';
 import { checkTemplate, initTemplate } from './template.ts';
 import type { TemplateRow } from './template.ts';
-import { loadWorkbook, readWorkbookFile } from './workbook.ts';
+import { detailSchemas, loadWorkbook, readWorkbookFile } from './workbook.ts';
 import type { WorkbookSchema } from './workbook.ts';
 import { fieldSpec, isBlank, parseField, resolveOptions } from './workbook-fields.ts';
 import { appendWorkbookRows } from './xlsx-append.ts';
@@ -84,20 +86,22 @@ function captureRows(pageValues: PageValues, options: CaptureOptions, file: stri
   }
 
   const data = { case_id: caseId, ...(caseName?.trim() ? { case_name: caseName } : {}), ...fields(pageValues, schema.fields, 'data') };
-  const details: TemplateRow[] = [];
-  if (schema.items) {
+  const detailEntries = detailSchemas(schema).map(detail => {
     const lineNumbers = new Set<number>();
-    for (const item of pageValues.items ?? []) {
+    const rows: TemplateRow[] = [];
+    for (const item of pageDetailRows(pageValues, detail) ?? []) {
       const { line_no: lineNo } = item;
       if (!Number.isSafeInteger(lineNo) || lineNo <= 0 || lineNumbers.has(lineNo)) {
-        throw new Error('页面明细行缺少唯一的正整数 line_no。请核对模块采值配置。');
+        throw new Error(`${detail.sheet} 页面明细行缺少唯一的正整数 line_no。请核对模块采值配置。`);
       }
       lineNumbers.add(lineNo);
-      const values = fields(item, schema.items.fields, `items[${lineNo}]`);
-      if (Object.keys(values).length > 0) details.push({ case_id: caseId, line_no: lineNo, ...values });
+      const values = fields(item, detail.fields, `${detail.sheet}[${lineNo}]`);
+      if (Object.keys(values).length > 0) rows.push({ case_id: caseId, line_no: lineNo, ...values });
     }
-  }
-  return { data, details, omittedSensitive };
+    return [detail.sheet, rows] as const;
+  });
+  const { items = [], ...details } = Object.fromEntries(detailEntries);
+  return { data, items, details, omittedSensitive };
 }
 
 async function validateCaptured(file: string, options: CaptureOptions) {
@@ -105,12 +109,12 @@ async function validateCaptured(file: string, options: CaptureOptions) {
   if (!rows.some(row => row.caseId === options.caseId)) throw new Error('采值工作簿未能通过用例回读，原工作簿保持不变。');
 }
 
-async function create(file: string, options: CaptureOptions, { data, details }: ReturnType<typeof captureRows>) {
+async function create(file: string, options: CaptureOptions, { data, items, details }: ReturnType<typeof captureRows>) {
   await mkdir(dirname(file), { recursive: true });
   const staging = await mkdtemp(join(dirname(file), '.pageseed-capture-'));
   try {
     const candidate = join(staging, basename(file));
-    await initTemplate(candidate, options.module.schema, { rows: [data], items: details });
+    await initTemplate(candidate, options.module.schema, { rows: [data], items, details });
     await validateCaptured(candidate, options);
     await chmod(candidate, 0o600);
     // Publish after validation without replacing a file created by another process.
@@ -123,7 +127,7 @@ async function create(file: string, options: CaptureOptions, { data, details }: 
   }
 }
 
-async function append(file: string, options: CaptureOptions, { data, details }: ReturnType<typeof captureRows>) {
+async function append(file: string, options: CaptureOptions, { data, items, details }: ReturnType<typeof captureRows>) {
   const lock = `${file}.pageseed-capture.lock`;
   const locking = await open(lock, 'wx', 0o600).catch(cause => {
     if ((cause as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('工作簿已有追加锁，请等当前操作结束。');
@@ -144,7 +148,8 @@ async function append(file: string, options: CaptureOptions, { data, details }: 
     main.eachRow((row, number) => {
       if (number > 1 && row.getCell(idColumn).value === options.caseId) throw new Error('case_id 已存在。请为新用例使用其他标识。');
     });
-    const output = await appendWorkbookRows(original, workbook, new Map([['data', [data]], ['items', details]]));
+    const additions = new Map<string, readonly TemplateRow[]>([['data', [data]], ['items', items], ...Object.entries(details)]);
+    const output = await appendWorkbookRows(original, workbook, additions);
     await writeFile(temporary, output, { flag: 'wx', mode: 0o600 });
     await validateCaptured(temporary, options);
     await chmod(temporary, info.mode & 0o777);
@@ -163,31 +168,50 @@ async function append(file: string, options: CaptureOptions, { data, details }: 
 export async function capture(options: CaptureOptions) {
   const file = pathFor(options);
   const { module, environment, attach } = options;
-  if (!module.readValues) throw new Error('该模块没有实现 readValues，无法采集当前页面。');
+  const readValues = module.readValues;
+  if (!readValues) throw new Error('该模块没有实现 readValues，无法采集当前页面。');
+  const redactor = createRedactor(module.schema);
+  assertAllowedOrigin(attach.url, environment);
   const attached = await connectAttachedPage({ ...attach, environment, openIfMissing: false });
-  const hasSensitiveInput = [module.schema.fields, module.schema.items?.fields ?? {}]
-    .some(fields => Object.values(fields).some(definition => fieldSpec(definition).sensitive));
-  let pageValues: PageValues;
-  try {
-    assertAllowedOrigin(attached.page.url(), environment);
-    await assertAuthenticated(attached.page, environment);
-    await module.assertReady(attached.page);
-    const target = attached.page.url();
-    assertAllowedOrigin(target, environment);
-    try {
-      pageValues = await module.readValues(attached.page);
-    } catch (cause) {
-      if (!hasSensitiveInput) throw cause;
-      throw new Error('无法读取当前页面字段。请确认表单可见且控件未变化。', { cause });
-    }
+  const target = attached.page.url();
+  redactor.rememberUrl(new URL(attach.url));
+  redactor.rememberUrl(new URL(target));
+  function assertTarget() {
     const current = attached.page.url();
     assertAllowedOrigin(current, environment);
     if (current !== target) throw new Error('目标标签页在采集中已切换，未写入工作簿。');
+  }
+  async function readPage<T>(action: () => Promise<T>, error: string) {
+    assertTarget();
+    let result: T;
+    try {
+      result = await action();
+    } catch (cause) {
+      assertTarget();
+      if (redactor.sensitive) throw new Error(error);
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const safe = redactor.redact(message);
+      if (safe === message) throw cause;
+      throw new Error(safe, { cause });
+    }
+    assertTarget();
+    return result;
+  }
+  let pageValues: PageValues;
+  try {
+    assertTarget();
+    await readPage(() => assertAuthenticated(attached.page, environment), '无法确认页面的登录状态。');
+    await readPage(() => module.assertReady(attached.page), '无法确认当前页面。请核对表单与模块设置。');
+    pageValues = await readPage(() => readValues.call(module, attached.page), '无法读取当前页面字段。请确认表单可见且控件未变化。');
   } finally {
     await attached.disconnect();
   }
   const rows = captureRows(pageValues, options, file);
   if (options.append !== undefined) await append(file, options, rows);
   else await create(file, options, rows);
-  return { path: file, caseId: options.caseId, items: rows.details.length, omittedSensitive: rows.omittedSensitive };
+  const details = Object.entries(rows.details);
+  return {
+    path: file, caseId: options.caseId, items: rows.items.length, omittedSensitive: rows.omittedSensitive,
+    ...(details.length ? { details: Object.fromEntries(details.map(([name, entries]) => [name, entries.length])) } : {}),
+  };
 }

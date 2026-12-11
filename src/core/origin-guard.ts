@@ -3,7 +3,8 @@ import type { Environment } from './module.ts';
 import { masked } from './redact.ts';
 import { assertAllowedOrigin } from './route.ts';
 
-export function createOriginGuard(environment: Environment | undefined, disconnect: () => void) {
+export function createOriginGuard(environment: Environment | undefined, disconnect: () => void,
+  checkAdditionalOrigin?: (url: string) => void) {
   let failure: Error | undefined;
 
   function assert(url: string) {
@@ -11,6 +12,7 @@ export function createOriginGuard(environment: Environment | undefined, disconne
     if (!environment) return;
     try {
       assertAllowedOrigin(url, environment);
+      checkAdditionalOrigin?.(url);
     } catch (error) {
       failure = error as Error;
       throw error;

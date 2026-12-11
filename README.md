@@ -67,6 +67,7 @@ pageseed seed --module <模块> --case <case_id> --copy-id
 pageseed seed --module <模块> --all
 pageseed seed --scenario <场景>
 pageseed runs --status unknown --limit 10
+pageseed runs --scenario <场景> --scenario-run <场景运行ID>
 pageseed inspect <run_id>
 pageseed export-bundle <run_id>
 ```
@@ -75,7 +76,7 @@ pageseed export-bundle <run_id>
 
 ## 本地靶场快速体验（L1-Ref Demo）
 
-仓库自带脱敏靶场 `demo/`（含员工档案 `profile`、级联配送 `delivery` 与带明细的订单 `order`），用于新环境自检和体验完整能力，**不代表真实业务系统**：
+仓库自带脱敏靶场 `demo/`，涵盖员工档案 `profile`、级联配送 `delivery`、带明细的订单 `order` 和多章节申报 `filing`。在本地运行以下命令即可自检并填写样例。
 
 ```bash
 # 终端 1：启动本地演示服务（默认监听 127.0.0.1:4173，进程退出清空数据）
@@ -86,9 +87,12 @@ npm run ps -- doctor
 npm run ps -- list
 npm run ps -- cases --module profile
 npm run ps -- fill --module profile --case PROFILE_001
+npm run ps -- seed --scenario filing-flow --param sections=a --json
 ```
 
 托管 Fill 完成后保留窗口，可在终端输入下一条 `case_id` 同窗复用登录态继续填写，按 Enter 或关闭页面结束。
+
+`filing-flow` 创建申报、按服务端读回的启用章节继续执行，支持末步交接和模拟角色隔离。[本地申报演示](src/systems/demo/README.md#本地多章节申报)
 
 ---
 
@@ -100,6 +104,7 @@ npm run ps -- fill --module profile --case PROFILE_001
 pageseed probe --url http://127.0.0.1:4173/order/new --cdp http://127.0.0.1:9222 --json
 pageseed scaffold system <系统>
 pageseed scaffold module <系统> <模块>
+pageseed scaffold scenario <系统> <场景>
 ```
 
 注册多个系统后，离线命令需要明确指定 `--system` 或配置 `_defaults.defaultSystem`。附着命令继续从授权网址识别环境。
@@ -107,9 +112,9 @@ pageseed scaffold module <系统> <模块>
 - **产品与分级**：[产品定义与系统化分级](docs/product-definition.md)
 - **业务与 QA 使用**：[日常使用指南](docs/daily-use.md)（托管 `ps login`、附着直填、Excel 契约与台账排查）
 - **开发与 Agent 接入**：[内部系统接入与 Agent 极速适配指南](docs/internal-adapter.md)（环境配置、`ps scaffold`、Level 1→3 适配与提效工程抓手）
-- **开发计划与验收**：[下一阶段架构重构与提效开发计划](docs/next-phase-plan.md)
+- **开发计划与设计**：[下一阶段开发设计方案（Wave 6）](docs/next-phase-plan.md)
 - **开发规范与项目 Skills**：[AGENTS.md](AGENTS.md) · `.agents/skills/`（`pageseed-onboarding` / `pageseed-workbook` / `pageseed-dev`）
-- **历史研发与验收归档**：[docs/archive/](docs/archive/)（包含早期路线图与 v0.1 / v1.0 / v1.1 本地验收记录）
+- **历史研发与验收归档**：[docs/archive/](docs/archive/)（包含早期路线图、v0.1 / v1.0 / v1.1 与 Wave 1–5 本地验收记录）
 
 ```bash
 npm run check   # TypeScript 类型检查

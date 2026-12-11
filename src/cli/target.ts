@@ -1,5 +1,7 @@
 import { clipboardUrl } from '../core/clipboard.ts';
 import { environmentDefaults, loadEnvironmentDefaults, loadEnvironments, resolveEnvironment } from '../core/environment.ts';
+import type { Environments } from '../core/environment.ts';
+import type { Environment } from '../core/module.ts';
 import { resolveByUrl } from '../core/route.ts';
 import { systems } from '../systems/registry.ts';
 import type { CommandContext } from './args.ts';
@@ -23,8 +25,8 @@ function registeredModule(system: string, module: string | undefined) {
   return match;
 }
 
-export async function configuredTarget(values: Values) {
-  const config = await loadEnvironments(values.config);
+export async function configuredTarget(values: Values, config?: Environments) {
+  config ??= await loadEnvironments(values.config);
   const system = selectSystem(values.system, config[environmentDefaults]?.defaultSystem);
   return resolveEnvironment(config, system, values.env, values.config);
 }
@@ -44,6 +46,19 @@ export function attachedUrl(values: Values) {
   return values['url-clip'] ? clipboardUrl() : values.url;
 }
 
+export function attachmentOptions(values: Values, url: string | undefined, environment: Environment, exactUrlOnly?: boolean) {
+  const cdpUrl = values.cdp ?? environment.cdpUrl;
+  if ((values.cdp !== undefined || values.title || values.incognito || values['open-if-missing'] || values.trace) && !url) {
+    throw new Error('附着参数需要 --url 或 --url-clip');
+  }
+  if (url && !cdpUrl) throw new Error('附着操作需要 --cdp 或环境的 cdpUrl');
+  return url && cdpUrl ? {
+    cdpUrl, url, title: values.title, incognito: values.incognito, environment, exactUrlOnly,
+    openIfMissing: values['open-if-missing'], timeoutMs: environment.timeoutMs,
+    navigationTimeoutMs: environment.navigationTimeoutMs, slowMo: environment.slowMo,
+  } : undefined;
+}
+
 export async function executionTarget({ values, exactReplay }: CommandContext) {
   const url = attachedUrl(values);
   const obviousSystem = values.system ?? (systems.size === 1 ? systems.keys().next().value : undefined);
@@ -57,16 +72,7 @@ export async function executionTarget({ values, exactReplay }: CommandContext) {
   const system = route?.system ?? selectSystem(values.system, config[environmentDefaults]?.defaultSystem);
   const module = route?.pageModule ?? knownModule ?? registeredModule(system, values.module);
   const { env: environmentName, environment } = route ?? resolveEnvironment(config, system, values.env, values.config);
-  const cdpUrl = values.cdp ?? environment.cdpUrl;
-  if ((values.cdp !== undefined || values.title || values.incognito || values['open-if-missing'] || values.trace) && !url) {
-    throw new Error('附着参数需要 --url 或 --url-clip');
-  }
-  if (url && !cdpUrl) throw new Error('附着操作需要 --cdp 或环境的 cdpUrl');
+  const attach = attachmentOptions(values, url, environment, exactReplay);
   if (url && values.param?.length) throw new Error('--param 仅用于托管导航，附着填写请直接提供目标 URL');
-  const attach = url && cdpUrl ? {
-    cdpUrl, url, title: values.title, incognito: values.incognito, environment, exactUrlOnly: exactReplay,
-    openIfMissing: values['open-if-missing'], timeoutMs: environment.timeoutMs,
-    navigationTimeoutMs: environment.navigationTimeoutMs, slowMo: environment.slowMo,
-  } : undefined;
   return { system, environmentName, environment, module, attach, dataFile: values.data ?? module.dataFile };
 }

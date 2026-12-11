@@ -4,6 +4,7 @@ import type { PageModule } from './module.ts';
 export interface FieldComparison {
   field: string;
   lineNo?: number;
+  detail?: string;
   action: string;
   before: unknown;
   after: unknown;
@@ -16,7 +17,7 @@ export async function highlightFill(page: Page, module: PageModule, comparisons:
   if (!comparisons.length) return;
   if (module.fieldLocator) {
     for (const field of changed) {
-      const locator = module.fieldLocator(page, field.field, field.lineNo);
+      const locator = module.fieldLocator(page, field.field, field.lineNo, field.detail);
       if (!locator || await locator.count().catch(() => 0) !== 1) continue;
       await locator.evaluate(element => {
         element.animate([

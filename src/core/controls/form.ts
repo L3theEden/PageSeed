@@ -1,7 +1,9 @@
 import { expect } from '@playwright/test';
 import type { Frame, FrameLocator, Locator, Page } from '@playwright/test';
+import { normalizeSpaces } from './input.ts';
 import { unique } from './locator.ts';
 
+export { calendarDateValue, ensureDetailRowByKey, fileValue, normalizeSpaces, radioGroupValue, richTextValue } from './input.ts';
 export { unique } from './locator.ts';
 export { chooseCascade, choosePortalOption } from './select.ts';
 
@@ -22,10 +24,6 @@ export async function textValue(control: Locator, value: string | number | null,
   await target.blur({ timeout: timeMs });
   await expect.poll(async () => normalize(await target.inputValue({ timeout: timeMs })), { timeout: timeMs })
     .toBe(normalize(expected));
-}
-
-export function normalizeSpaces(displayed: string): string {
-  return displayed.trim().replace(/\s+/gu, ' ');
 }
 
 export function normalizeMoney(displayed: string): string {

@@ -126,6 +126,92 @@ test.describe('采集现有浏览器表单', () => {
     await expect(page.getByTestId('line-4')).toBeVisible();
   });
 
+  test('采集和原子追加具名明细，保留原有 items、特殊表名和非目标部件', async ({ baseURL }, info) => {
+    const environment = { baseUrl: baseURL!, manualLogin: false, timeZone: 'Asia/Shanghai' };
+    const url = `${baseURL}/profile/new`;
+    const page = browser.pages()[0]!;
+    await page.goto(url);
+    await page.getByTestId('employee_code').fill('000061');
+    const sensitive = 'fixture-private-detail-value';
+    const module = {
+      ...profileModule,
+      schema: {
+        ...profileModule.schema,
+        items: { fields: { legacy_code: 'text' } },
+        details: {
+          members: { fields: { member_code: 'text', participating: 'boolean' } },
+          'docs & refs': { fields: { doc_code: 'text', private_note: { kind: 'text', sensitive: true } } },
+        },
+      },
+      async readValues(attached: Parameters<typeof profileModule.readValues>[0]) {
+        return {
+          ...await profileModule.readValues(attached),
+          items: [{ line_no: 1, legacy_code: '000001' }],
+          details: {
+            members: [{ line_no: 1, member_code: '000002', participating: false }],
+            'docs & refs': [{ line_no: 1, doc_code: '000003', private_note: sensitive }],
+          },
+        };
+      },
+    } as const;
+    const options = { module, environment, attach: { cdpUrl: endpoint, url } };
+    const file = info.outputPath('captured-details.xlsx');
+    const counts = { items: 1, details: { members: 1, 'docs & refs': 1 }, omittedSensitive: 1 };
+    expect(await capture({ ...options, caseId: 'FIRST', out: file })).toMatchObject(counts);
+
+    const starting = await JSZip.loadAsync(await readFile(file));
+    starting.file('customXml/item1.xml', '<fixtureExtension version="1" />');
+    await writeFile(file, await starting.generateAsync({ type: 'nodebuffer' }));
+    expect(await capture({ ...options, caseId: 'SECOND', append: file })).toMatchObject(counts);
+    const [first, second] = await loadWorkbook(file, module.schema);
+    expect([first?.caseId, second?.caseId]).toEqual(['FIRST', 'SECOND']);
+    for (const row of [first, second]) {
+      expect(row).toMatchObject({
+        values: { employee_code: '000061' }, items: [{ lineNo: 1, values: { legacy_code: '000001' } }],
+        details: {
+          members: [{ lineNo: 1, values: { member_code: '000002', participating: false } }],
+          'docs & refs': [{ lineNo: 1, values: { doc_code: '000003' } }],
+        },
+      });
+      expect(row?.details?.['docs & refs'][0]?.values).not.toHaveProperty('private_note');
+    }
+    const finished = await JSZip.loadAsync(await readFile(file));
+    for (const path of Object.keys(starting.files).filter(path => !starting.files[path]!.dir)) {
+      const xml = await finished.file(path)?.async('string');
+      expect(xml).not.toContain(sensitive);
+      if (!/^xl\/worksheets\/sheet[2-5]\.xml$/.test(path)) expect(xml).toBe(await starting.file(path)?.async('string'));
+    }
+
+    const lastDetail = 'xl/worksheets/sheet5.xml';
+    const detailXml = await finished.file(lastDetail)!.async('string');
+    finished.file(lastDetail, detailXml.replace('</worksheet>', '<tableParts count="0"/></worksheet>'));
+    const before = await finished.generateAsync({ type: 'nodebuffer' });
+    await writeFile(file, before);
+    expect(await checkTemplate(file, module.schema)).toMatchObject({ compatible: true });
+    await expect(capture({ ...options, caseId: 'ROLLBACK', append: file })).rejects.toThrow('docs & refs 使用未支持的工作表结构');
+    expect(await readFile(file)).toEqual(before);
+
+    const invalid = info.outputPath('duplicate-detail.xlsx');
+    await expect(capture({ ...options, caseId: 'INVALID', out: invalid, module: {
+      ...module,
+      async readValues(attached) {
+        const values = await module.readValues(attached);
+        return { ...values, details: { members: [...values.details.members, ...values.details.members] } };
+      },
+    } })).rejects.toThrow('members 页面明细行缺少唯一的正整数 line_no');
+    await expect(stat(invalid)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const unreadable = info.outputPath('unreadable-detail.xlsx');
+    const failure = capture({ ...options, caseId: 'PRIVATE', out: unreadable, module: {
+      ...module,
+      async readValues() { throw new Error(sensitive); },
+    } });
+    await expect(failure).rejects.toThrow('无法读取当前页面字段');
+    await expect(failure).rejects.not.toHaveProperty('cause');
+    await expect(stat(unreadable)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(page.getByTestId('employee_code')).toHaveValue('000061');
+  });
+
   test('CLI 按网址采值再校验和填写，last 不重放临时覆写', async ({ baseURL }) => {
     const page = browser.pages()[0]!;
     const url = `${baseURL}/profile/new`;
@@ -185,6 +271,22 @@ test.describe('采集现有浏览器表单', () => {
     } })).rejects.toThrow('目标标签页在采集中已切换');
     await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(page.getByRole('heading', { name: 'New order' })).toBeVisible();
+
+    await page.goto(url);
+    let readAfterNavigation = false;
+    await expect(capture({ ...options, out, module: {
+      ...profileModule,
+      async assertReady(attached) {
+        await profileModule.assertReady(attached);
+        await attached.goto(`${baseURL}/order/new`);
+      },
+      async readValues() {
+        readAfterNavigation = true;
+        return {};
+      },
+    } })).rejects.toThrow('目标标签页在采集中已切换');
+    expect(readAfterNavigation).toBe(false);
+    await expect(stat(out)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
 

@@ -168,3 +168,77 @@ test('升级拒绝不同模块、覆盖和无效迁移，保留原文件与并�
   expect(await readFile(original)).toEqual(before);
   expect((await readdir(info.outputDir)).filter(name => name.startsWith('.pageseed-upgrade-'))).toEqual([]);
 });
+
+test('具名明细与 items 同时生成，升级保留字段值并归档退役工作表', async ({}, info) => {
+  const old = {
+    ...schema, version: 1,
+    details: {
+      members: { label: '成员目录', fields: { member_code: 'text', membership_day: 'date', old_role: 'text' } },
+      retired: { fields: { old_ref: 'text' } },
+    },
+  } as const satisfies WorkbookSchema;
+  const target = {
+    ...schema,
+    details: {
+      members: { label: '成员目录', fields: { member_code: 'text', membership_day: 'date', role: {
+        kind: 'enum', options: [{ code: 'OWNER', label: '负责人' }, { code: 'VIEWER', label: '查阅者' }],
+      } } },
+      'docs & refs': { fields: { attachment_ref: 'text' } },
+    },
+  } as const satisfies WorkbookSchema;
+  const from = info.outputPath('named-original.xlsx');
+  const out = info.outputPath('named-upgraded.xlsx');
+  const nativeDay = new Date('2026-12-30T00:00:00Z');
+  await initTemplate(from, old, {
+    rows: [{ case_id: '0001', code: '00002' }],
+    items: [{ case_id: '0001', line_no: 1, sku: '00003' }],
+    details: {
+      members: [{ case_id: '0001', line_no: 1, member_code: '00004', membership_day: nativeDay, old_role: '保留旧角色' }],
+      retired: [{ case_id: '0001', line_no: 1, old_ref: '00005' }],
+    },
+  });
+  const original = await readFile(from);
+  const check = await checkTemplate(from, target);
+  expect(check.compatible).toBe(false);
+  expect(check.sheets).toEqual(expect.arrayContaining([
+    { sheet: 'members', missing: ['role'], unexpected: ['old_role (F1)'] },
+    { sheet: 'docs & refs', missing: ['case_id', 'line_no', 'enabled', 'attachment_ref'], unexpected: [] },
+  ]));
+  expect(check.differences).toEqual(expect.arrayContaining([expect.stringContaining('工作表 retired 不属于当前契约')]));
+  expect(await upgradeTemplate(from, out, target)).toMatchObject({ sheets: [
+    { sheet: 'data', rows: 1 },
+    { sheet: 'items', rows: 1 },
+    { sheet: 'members', rows: 1, added: ['role'], deprecated: ['old_role'] },
+    { sheet: 'docs & refs', rows: 0, added: ['case_id', 'line_no', 'enabled', 'attachment_ref'] },
+    { sheet: 'retired', rows: 0, deprecated: ['case_id', 'line_no', 'enabled', 'old_ref'] },
+  ] });
+  expect(await readFile(from)).toEqual(original);
+  expect(await checkTemplate(out, target)).toMatchObject({ compatible: true, differences: [] });
+  const [row] = await loadWorkbook(out, target);
+  expect(row).toMatchObject({
+    caseId: '0001', values: { code: '00002' }, items: [{ lineNo: 1, values: { sku: '00003' } }],
+    details: { members: [{ lineNo: 1, values: { member_code: '00004', membership_day: '2026-12-30' } }] },
+  });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(out);
+  expect(workbook.worksheets.map(({ name }) => name)).toEqual(['meta', 'data', 'items', 'members', 'docs & refs', 'help']);
+  const members = workbook.getWorksheet('members')!;
+  expect(members.views[0]).toMatchObject({ state: 'frozen', ySplit: 1 });
+  expect(members.getCell('D2')).toMatchObject({ value: '00004', numFmt: '@' });
+  expect(members.getCell('E2')).toMatchObject({ value: nativeDay, numFmt: 'yyyy-mm-dd' });
+  expect(members.getCell('F2').dataValidation).toMatchObject({ type: 'list', formulae: ['PageSeed_Enum_2'] });
+  expect(workbook.definedNames.getRanges('PageSeed_Enum_2').ranges).toEqual(['help!$I$2:$I$3']);
+  const help = workbook.getWorksheet('help')!;
+  const helpRows: unknown[][] = [];
+  help.eachRow(row => { helpRows.push([1, 2, 3, 4, 5, 6].map(column => row.getCell(column).value)); });
+  expect(helpRows).toEqual(expect.arrayContaining([
+    ['members', 'line_no', '明细顺序', '正整数', '是', expect.stringContaining('成员目录')],
+    ['members', 'F2', '0001', 1, 'old_role', '保留旧角色'],
+    ['retired', 'D2', '0001', 1, 'old_ref', '00005'],
+  ]));
+
+  workbook.addWorksheet('unrelated').addRows([['note'], ['拒绝丢弃此工作表']]);
+  const unrecognized = info.outputPath('unrecognized.xlsx');
+  await workbook.xlsx.writeFile(unrecognized);
+  await expect(upgradeTemplate(unrecognized, info.outputPath('unrecognized-upgrade.xlsx'), target)).rejects.toThrow('契约外工作表 unrelated');
+});

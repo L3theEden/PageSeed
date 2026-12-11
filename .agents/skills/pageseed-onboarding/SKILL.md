@@ -21,7 +21,9 @@ description: Guide an Agent to onboard a new or unfamiliar internal web system i
 - 根目录 `AGENTS.md`
 - `docs/product-definition.md`
 - `docs/internal-adapter.md`
-- 完整参考样板：`src/systems/demo/modules/order/schema.ts` 与 `src/systems/demo/modules/order/page.ts`
+- 完整参考样板：
+  - 基础与单明细：`src/systems/demo/modules/order/schema.ts`、`src/systems/demo/modules/order/page.ts`
+  - 动态条件题、多具名明细、同源 iframe 与多角色编排：`src/systems/demo/modules/filing-section-a/`、`src/systems/demo/modules/filing-section-b/`、`src/systems/demo/filing-flow.ts`
 - 详细字段与接口检查清单：[references/page-module-checklist.md](references/page-module-checklist.md)
 
 向用户或环境确认本次接入目标层级：
@@ -43,13 +45,22 @@ description: Guide an Agent to onboard a new or unfamiliar internal web system i
    - **托管方式**：`npm run ps -- login --system <system> --env <env>` 完成一次登录并保存 `.auth/` 会话。
 
 ### 第 3 步：只读采证（摸清陌生页面事实）
-先运行 `ps probe --url <url> --json` 获取已打开表单的控件元数据。按需用 `--scope <css>` 限定顶层文档范围，再通过页面与前端源码核实以下事实：
-1. **路由模式**：精确路径或带 `*` / `/**` 通配的 `urlPatterns`；
+先运行 `ps probe --url <url> --json` 获取已打开表单的控件元数据（默认同时扫描顶层文档与可见同源 `iframe`，跨域 `iframe` 仅标记跳过；可用 `--scope <css>` 限定顶层容器或 `--no-frames` 仅扫顶层）。
+
+遇到**动态条件题/联动表单**时，用快照对比直接识别新增、消失、必填/禁用变更或级联选项变化（全程只读，不读取业务输入实值）：
+```bash
+npm run ps -- probe --url <url> --save output/before.json
+# 在浏览器中手动点选触发条件后，再次运行对比
+npm run ps -- probe --url <url> --diff output/before.json --json
+```
+
+再结合页面与前端源码核实以下事实：
+1. **路由模式**：History 或 `#/` Hash 路径，按需在 `urlPatterns` 中使用 `*` / `/**` 通配；
 2. **就绪标识**：不依赖 `open()` 即可独立判定当前页已加载完毕的稳定元素（供 `assertReady` 使用）；
-3. **控件映射与类型**：主表字段与明细表（`items`）的 `role` / `label` / `data-testid` / `name`、数据类型（文本保留前导零、纯日期 `YYYY-MM-DD`、带偏移时间、枚举 code 与中文别名、数字、布尔）；
-4. **复杂控件与联动**：非原生下拉（Portal 挂载位置与选中校验）、失焦格式化（如金额千分位用 `normalizeMoney`）、父字段变更清空子字段的 `fillEffects`、自动保存行为；
+3. **控件映射与类型**：主表字段、单明细（`items`）或多具名明细（`details`）的 `role` / `label` / `data-testid` / `name`、数据类型（文本保留前导零、纯日期 `YYYY-MM-DD`、带偏移时间、枚举 code 与中文别名、数字、布尔、文件）；
+4. **复杂控件、条件规则与联动**：单选/复选组、Portal 下拉、级联、隐藏文件上传、富文本、自定义日历面板、同源 iframe；条件冲突与条件必填规则（用 `defineWorkbookSchema` 的 `validateCase` 声明）、失焦格式化（如金额 `normalizeMoney`）、父字段变更清空子字段的 `fillEffects`、自动保存行为；
 5. **可见校验提示区**：表单内红字错误/告警定位器（用于 `readValidationErrors`）；
-6. **提交与只读回读（仅 Level 3）**：提交前可写入或生成的关联查询键（`correlation_ref`）、提交按钮、真实业务 ID 读回接口/页面元素，以及触发重复/未知状态时的核对线索。
+6. **提交、回读与跨模块编排（仅 Level 3）**：提交前可写入或生成的关联查询键（`correlation_ref`）、提交按钮、真实业务 ID 读回接口/页面元素、多步骤参数透传（`params`）与多角色环境隔离需求。用 `ps scaffold scenario` 创建并注册 `Scenario`，支持 `seed --scenario` 与严格 R1 禁提交的 `fill --scenario`。
 
 ### 第 4 步：脚手架生成与显式注册
 1. 生成系统与模块骨架（若系统已存在则跳过 `scaffold system`）：
@@ -57,7 +68,7 @@ description: Guide an Agent to onboard a new or unfamiliar internal web system i
    npm run ps -- scaffold system <system>
    npm run ps -- scaffold module <system> <module>
    ```
-2. 核对脚手架写入 `src/systems/scaffolded-registry.ts` 的静态模块导入和注册项；跨模块业务场景在 `src/systems/registry.ts` 单独注册。生成的 `page.ts` 已预置 `urlPatterns`、`TypedWorkbookCase`、`FieldProgress`、`fieldLocator` 与 `readValidationErrors`。
+2. 核对脚手架写入 `src/systems/scaffolded-registry.ts` 的静态导入和注册项。生成的 `page.ts` 从 `src/core/index.ts` 导入适配接口，并预置 `urlPatterns`、`TypedWorkbookCase`、字段进度、四参 `fieldLocator` 与 `readValidationErrors`。
 3. 编写 `src/systems/<system>/modules/<module>/schema.ts`、`page.ts` 和 `README.md`（写清自动保存规则、角色权限和页面事实）。
 
 ### 第 5 步：模板生成、验证与实测闭环

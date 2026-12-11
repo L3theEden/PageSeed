@@ -34,7 +34,7 @@ npm run ps -- fill --module delivery --case DELIVERY_001 --cdp http://127.0.0.1:
 
 附着前先打开表单。URL 有多处匹配时用精确网址或 `--title` 缩小范围。零匹配时可显式选择 `--open-if-missing`，需要完整 URL 和唯一可用上下文。系统 Chrome/Edge 用独立调试资料目录，地址限本机回环。现有浏览器自己的代理、证书和权限设置继续生效。
 
-`fill` 会根据网址推断唯一的系统、环境和模块。目标来源须在环境的 `baseUrl` 或 `allowedOrigins` 中，全局和环境 `blockedOrigins` 优先拦截。要省掉 `--cdp`，可在受 Git 忽略的 `config/environments.local.json` 配置本机端点。
+`fill` 会根据网址推断唯一的系统、环境和模块。目标来源须在环境的 `baseUrl` 或 `allowedOrigins` 中，全局和环境 `blockedOrigins` 优先拦截。使用 `#/` 路由的单页应用也支持自动识别，请提供浏览器中的完整网址。要省掉 `--cdp`，可在受 Git 忽略的 `config/environments.local.json` 配置本机端点。
 
 ```json
 {
@@ -50,9 +50,9 @@ pageseed fill --url-clip --case PROFILE_002 --only employee_code,start_date
 pageseed last --case PROFILE_001 --dry-run
 ```
 
-`--only-empty` 保护主表和明细行已有实值，数字 `0` 和布尔 `false` 算已填写。明细用 `line_no` 匹配，并在填前填后对照中标记受保护的单元格。`--only` 只填写指定的主表字段，排除明细行。`--skip` 跳过指定的主表字段，其他数据按原规则处理。对会触发联动的字段，仍需按模块说明准备配套值。填写后会在页内短暂标记改动并显示计数，可以用 `--no-highlight` 关闭。原生 `alert` 会确认并记录，`confirm` 和 `prompt` 会取消并记录，供人工核对。
+`--only-empty` 保护主表和明细行已有实值，数字 `0` 和布尔 `false` 算已填写。明细按工作表名和 `line_no` 匹配，并在填前填后对照中标记受保护的单元格。`--only` 只填写指定的主表字段，排除明细行。`--skip` 跳过指定的主表字段，其他数据按原规则处理。对会触发联动的字段，仍需按模块说明准备配套值。填写后会在页内短暂标记改动并显示计数，可以用 `--no-highlight` 关闭。原生 `alert` 会确认并记录，`confirm` 和 `prompt` 会取消并记录，供人工核对。
 
-保护和筛选发生在浏览器写入前。Fill 失败后参考已验证、出错和未填写的字段。附着时原页仍保留，核对后可运行输出的 `--only` 续填命令。托管模式重新运行会打开另一张表单，先确认表单实际状态。`last` 复用精确网址和路由，临时覆写、筛选和导航参数需要重新指定。场景造数、带标题或导航参数的调用，以及带查询参数的附着网址不进入快捷复跑。
+保护和筛选发生在浏览器写入前。Fill 失败后参考已验证、出错和未填写的字段。附着时原页仍保留，核对后可运行输出的 `--only` 续填命令。托管模式重新运行会打开另一张表单，先确认表单实际状态。`last` 复用精确网址，支持普通路径和无查询或键值片段的 `#/` 路由。网址含查询参数、OAuth 片段或普通锚点时，续填命令会提示使用 `--url-clip`。场景执行、带标题或导航参数的调用不会进入快捷复跑。临时覆写和筛选需要重新指定。
 
 在托管窗口完成 Fill 后，可继续人工编辑或提交。输入下一条 `case_id` 会导航到新的表单，先处理当前页面的修改。结束时按 Enter 或关掉表单页。Ctrl+C 会结束当前 CLI，附着时仍保留原窗口与标签页。
 
@@ -68,7 +68,7 @@ pageseed last --case PROFILE_001 --dry-run
 | 稳定编号和枚举 | 文本格式保留前导零。枚举可选稳定代码或模板所列别名；跨字段的实际联动仍由页面模块检查。 |
 | 时间值 | 纯日期用 `YYYY-MM-DD` 或 Excel 原生纯日期。时间点用带秒和明确偏移的文本，例如 `2026-12-10T09:30:00+08:00`。相对日期按配置的业务时区计算。 |
 | 占位符 | 支持 `{{run.id}}`、`{{today}}`、`{{today+3d}}` 和减天；可用于构造稳定前缀加运行 ID。 |
-| 明细行和草稿 | `items` 用 `case_id` 关联主表，同一用例下用唯一正整数 `line_no`。布尔 `enabled=FALSE` 保留草稿并跳过业务类型检查和执行，输入区仍拒绝公式与 Excel 错误。 |
+| 明细行和草稿 | `items` 与其他具名明细表均用 `case_id` 关联主表。每张表内，同一用例使用唯一正整数 `line_no`。主表 `enabled=FALSE` 同时停用关联明细，数据区仍拒绝公式与 Excel 错误。 |
 | 多选和附件 | 多选以分号分隔。附件路径以工作簿目录为基准，必须指向实际文件。是否上传由模块决定。 |
 | 从邮件或网页复制 | 先粘贴纯文本，移除 Excel 自动识别的超链接。校验会一次列出中文错误和单元格位置。 |
 | 不可见空白 | 粘贴的编号含 NBSP 或零宽字符时，按错误报告的单元格和 Unicode 码位清理后重试。 |
@@ -96,15 +96,20 @@ pageseed validate --module profile --case PROFILE_CAP --data output/profile-capt
 npm run ps -- seed --module profile --case PROFILE_001 --copy-id
 npm run ps -- seed --module order --case ORDER_001,ORDER_002
 npm run ps -- seed --module order --all
+npm run ps -- seed --scenario profile-delivery --dry-run --json
 npm run ps -- seed --scenario profile-delivery
 npm run ps -- runs
 npm run ps -- runs --system demo --module order --status unknown --limit 10
+npm run ps -- runs --scenario profile-delivery --json
+npm run ps -- runs --scenario-run <场景运行ID> --limit 10
 npm run ps -- inspect <run_id>
 npm run ps -- export-bundle <run_id>
 npm run ps -- clean --older-than-days 30
 ```
 
 Seed 退出码 `0` 表示业务读回确认，`1` 表示输入、业务拒绝或运行失败，`2` 表示提交结果待确认。批量按顺序执行，遇到待确认时停止余下提交。先用 `inspect` 的查询线索核查原记录。Demo 的业务数据随进程退出清空。
+
+同一环境的场景步骤复用已打开的上下文。`fill --scenario` 禁止调用提交步骤。附着场景在当前匹配的页面操作并保留原窗口。`--dry-run` 离线校验能确定的步骤，依赖实际提交结果的步骤由场景在正式运行时决定。执行时加 `--json` 可取得 `scenarioRunId`。用 `runs --scenario` 查看同名场景的记录，用 `runs --scenario-run` 按步骤顺序查看某一次运行。两者可叠加系统、模块、状态及数量筛选。表格的「场景」列显示 `场景名#步骤序号`。
 
 `--copy-id` 仅在单条 Seed 完成读回后复制业务 ID。`list`、`cases`、`runs` 与 Fill 对照默认显示表格，脚本可加 `--json` 获取完整的机器可读结果。
 

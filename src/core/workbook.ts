@@ -3,17 +3,40 @@ import { extname, resolve } from 'node:path';
 import ExcelJS from 'exceljs';
 import type { Cell, Row, Worksheet } from 'exceljs';
 import JSZip from 'jszip';
+import { createRedactor } from './redact.ts';
 import { assertVisibleWorkbookText, fieldSpec, isBlank, parseField, resolveOptions } from './workbook-fields.ts';
 import type { CellInput, Fields, FieldValue, TypedValues, WorkbookOptions } from './workbook-fields.ts';
 
 export { fieldSpec } from './workbook-fields.ts';
 export type { FieldDefinition, FieldKind, FieldOption, FieldValue, WorkbookOptions } from './workbook-fields.ts';
 
+export type CaseValidationMode = 'validate' | 'fill' | 'seed';
+
+export interface CaseValidationIssue {
+  sheet?: string;
+  lineNo?: number;
+  field?: string;
+  message: string;
+}
+
+export interface DetailSchema {
+  fields: Fields;
+  label?: string;
+}
+
+export interface WorkbookDetailSchema extends DetailSchema {
+  key: string;
+  sheet: string;
+  isLegacyItems: boolean;
+}
+
 export interface WorkbookSchema {
   moduleId: string;
   version: number;
   fields: Fields;
-  items?: { fields: Fields };
+  items?: DetailSchema;
+  details?: Readonly<Record<string, DetailSchema>>;
+  validateCase?(row: WorkbookCase, context: { mode: CaseValidationMode }): readonly CaseValidationIssue[];
 }
 
 export interface WorkbookLocation {
@@ -22,6 +45,7 @@ export interface WorkbookLocation {
   row: number;
   field?: string;
   cell?: string;
+  override?: true;
 }
 
 export interface WorkbookItem {
@@ -36,12 +60,48 @@ export interface WorkbookCase {
   source: WorkbookLocation;
   values: Partial<Record<string, FieldValue>>;
   items?: WorkbookItem[];
+  details?: Record<string, WorkbookItem[]>;
 }
 
-export type TypedWorkbookCase<S extends WorkbookSchema> = Omit<WorkbookCase, 'values' | 'items'> & {
+type TypedWorkbookItem<F extends Fields> = Omit<WorkbookItem, 'values'> & { values: TypedValues<F> };
+
+export type TypedWorkbookCase<S extends WorkbookSchema> = Omit<WorkbookCase, 'values' | 'items' | 'details'> & {
   values: TypedValues<S['fields']>;
-  items?: (Omit<WorkbookItem, 'values'> & { values: TypedValues<NonNullable<S['items']>['fields']> })[];
+  items?: TypedWorkbookItem<NonNullable<S['items']>['fields']>[];
+  details?: 'details' extends keyof S
+    ? { [K in keyof NonNullable<S['details']>]: TypedWorkbookItem<NonNullable<S['details']>[K]['fields']>[] }
+    : undefined;
 };
+
+export function defineWorkbookSchema<const S extends Omit<WorkbookSchema, 'validateCase'>>(
+  schema: S,
+  validateCase?: (row: TypedWorkbookCase<S>, context: { mode: CaseValidationMode }) => readonly CaseValidationIssue[],
+): S & { validateCase?: WorkbookSchema['validateCase'] } {
+  return validateCase ? { ...schema, validateCase: validateCase as WorkbookSchema['validateCase'] } : schema;
+}
+
+export function detailSchemas(schema: WorkbookSchema): WorkbookDetailSchema[] {
+  const reserved = new Set(['meta', 'data', 'help', 'items', 'history']);
+  const seen = new Set<string>();
+  const details: WorkbookDetailSchema[] = schema.items ? [{
+    fields: schema.items.fields, label: schema.items.label, key: 'items', sheet: 'items', isLegacyItems: true,
+  }] : [];
+  for (const [name, { fields, label }] of Object.entries(schema.details ?? {})) {
+    const folded = name.toLowerCase();
+    if (!name || name.length > 31 || name.trim() !== name || name.startsWith("'") || name.endsWith("'") ||
+        /[\\/*?:[\]\u0000-\u001f]/u.test(name) || reserved.has(folded) || seen.has(folded)) {
+      throw new Error(`模块 ${schema.moduleId} 的明细表名称无效或重复 ${JSON.stringify(name)}。请使用不同的有效 Excel 工作表名。`);
+    }
+    seen.add(folded);
+    details.push({ key: name, sheet: name, isLegacyItems: false, label, fields });
+  }
+  return details;
+}
+
+export function workbookDetailRows(row: WorkbookCase, detail: WorkbookDetailSchema): WorkbookItem[] | undefined {
+  if (detail.isLegacyItems) return row.items;
+  return row.details && Object.hasOwn(row.details, detail.key) ? row.details[detail.key] : undefined;
+}
 
 export class WorkbookInputError extends Error {
   readonly source: WorkbookLocation;
@@ -239,13 +299,15 @@ function readRows(sheet: Worksheet, fields: Fields, issues: InputIssues, options
     });
     if (!hasInput) return;
     rowCount++;
+    const key = primitive.get('case_id')?.value;
+    // Disabled parents suppress business validation, while native Excel cell restrictions still apply.
+    if (detail && typeof key === 'string' && disabledParents.has(key)) return;
     const enabled = primitive.get('enabled');
     if (enabled && !isBlank(enabled.value) && typeof enabled.value !== 'boolean') {
       issues.add(sheet.name, rowNumber, 'enabled 应为 Excel 布尔值 TRUE/FALSE，或留空。', 'enabled', enabled.cell);
     }
 
-    const key = primitive.get('case_id')?.value;
-    if (enabled?.value === false || (detail && typeof key === 'string' && disabledParents.has(key))) {
+    if (enabled?.value === false) {
       if (!detail && isKey(key)) disabledParents.add(key);
       return;
     }
@@ -380,10 +442,12 @@ export async function readWorkbookFile(path: string): Promise<{ file: string; wo
 
 export async function loadWorkbook<S extends WorkbookSchema>(path: string, schema: S, options: WorkbookOptions = {}):
   Promise<TypedWorkbookCase<S>[]> {
+  const details = detailSchemas(schema);
+  const namedDetails = details.filter(detail => !detail.isLegacyItems);
   const { file, workbook } = await readWorkbookFile(path);
   const issues = new InputIssues(file);
   const resolution = resolveOptions(options);
-  const relevantSheets = ['meta', 'data', 'help', ...(schema.items ? ['items'] : [])];
+  const relevantSheets = ['meta', 'data', 'help', ...details.map(detail => detail.sheet)];
   for (const sheet of workbook.worksheets) {
     if (relevantSheets.includes(sheet.name)) continue;
     const message = sheet.name === 'items'
@@ -403,7 +467,9 @@ export async function loadWorkbook<S extends WorkbookSchema>(path: string, schem
         issues.add(data.name, source.row, `case_id 重复。首次出现于第 ${cases.get(caseId)?.source.row} 行，请为用例使用唯一标识。`, 'case_id', caseCell);
       } else {
         cases.set(caseId, { caseId, ...(caseName === undefined ? {} : { caseName }), source, values,
-          ...(schema.items ? { items: [] } : {}) });
+          ...(schema.items ? { items: [] } : {}),
+          ...(namedDetails.length ? { details: Object.fromEntries(namedDetails.map(({ key }) => [key, []])) } : {}),
+        });
       }
     }
   } else {
@@ -411,30 +477,33 @@ export async function loadWorkbook<S extends WorkbookSchema>(path: string, schem
   }
   for (const id of cases.keys()) disabledParents.delete(id);
 
-  const items = workbook.getWorksheet('items');
-  if (schema.items && items?.name === 'items') {
+  for (const detail of details) {
+    const sheet = workbook.getWorksheet(detail.sheet);
+    if (!sheet || sheet.name !== detail.sheet) {
+      issues.add(detail.sheet, 1, `缺少 ${detail.sheet} 明细表。请从模块模板复制。`);
+      continue;
+    }
     const seenByCase = new Map<string, Set<number>>();
     for (const { caseId, lineNo, source, values, caseCell, lineCell } of
-      readRows(items, schema.items.fields, issues, resolution, true, disabledParents)) {
+      readRows(sheet, detail.fields, issues, resolution, true, disabledParents)) {
       const parent = cases.get(caseId);
-      if (!parent?.items) {
-        issues.add(items.name, source.row, '明细缺少关联的 data 用例。请为 case_id 使用主表已存在的标识。', 'case_id', caseCell);
+      const items = parent && workbookDetailRows(parent, detail);
+      if (!items) {
+        issues.add(sheet.name, source.row, '明细缺少关联的 data 用例。请为 case_id 使用主表已存在的标识。', 'case_id', caseCell);
         continue;
       }
       if (lineNo === undefined) continue;
       const seen = seenByCase.get(caseId) ?? new Set<number>();
       if (seen.has(lineNo)) {
-        issues.add(items.name, source.row, '同一用例的 line_no 重复。请为其明细使用不同的行号。', 'line_no', lineCell);
+        issues.add(sheet.name, source.row, '同一用例的 line_no 重复。请为其明细使用不同的行号。', 'line_no', lineCell);
       } else {
         seen.add(lineNo);
         seenByCase.set(caseId, seen);
-        parent.items.push({ lineNo, source, values });
+        items.push({ lineNo, source, values });
       }
     }
-  } else if (schema.items) {
-    issues.add('items', 1, '缺少 items 明细表。请从模块模板复制。');
+    for (const entry of cases.values()) workbookDetailRows(entry, detail)?.sort((a, b) => a.lineNo - b.lineNo);
   }
-  for (const entry of cases.values()) entry.items?.sort((a, b) => a.lineNo - b.lineNo);
   issues.throwIfAny();
   return [...cases.values()] as TypedWorkbookCase<S>[];
 }
@@ -457,7 +526,7 @@ export function applyOverrides<T extends WorkbookCase>(row: T, schema: WorkbookS
   for (const assignment of assignments) {
     const equals = assignment.indexOf('=');
     const field = equals > 0 ? assignment.slice(0, equals) : undefined;
-    const source = { ...row.source, sheet: '--set', field };
+    const source = { ...row.source, sheet: '--set', field, override: true } as const;
     const definition = field && Object.hasOwn(schema.fields, field) ? schema.fields[field] : undefined;
     if (!field || !definition || equals === assignment.length - 1) {
       issues.push(new WorkbookInputError(source, '请输入 --set 字段=值，字段需为模块主表的已知字段。用 __CLEAR__ 表示显式清空。'));
@@ -474,7 +543,7 @@ export function applyOverrides<T extends WorkbookCase>(row: T, schema: WorkbookS
   return { ...row, values };
 }
 
-export function assertSeedInput(row: WorkbookCase, schema: WorkbookSchema) {
+function seedInputIssues(row: WorkbookCase, schema: WorkbookSchema, details = detailSchemas(schema)) {
   const failures: WorkbookInputError[] = [];
   const validate = (entry: Pick<WorkbookCase, 'values' | 'source'>, fields: Fields) => {
     for (const [field, definition] of Object.entries(fields)) {
@@ -485,7 +554,53 @@ export function assertSeedInput(row: WorkbookCase, schema: WorkbookSchema) {
     }
   };
   validate(row, schema.fields);
-  if (schema.items) for (const item of row.items ?? []) validate(item, schema.items.fields);
+  for (const detail of details) {
+    for (const item of workbookDetailRows(row, detail) ?? []) validate(item, detail.fields);
+  }
+  return failures;
+}
+
+export function assertSeedInput(row: WorkbookCase, schema: WorkbookSchema) {
+  const [first, ...rest] = seedInputIssues(row, schema);
+  if (first) throw new WorkbookValidationError(first, rest);
+}
+
+export function isSensitiveWorkbookField(schema: WorkbookSchema, { sheet, field, override }: WorkbookLocation): boolean {
+  if (!field) return false;
+  const fields = sheet === 'data' || override ? schema.fields : detailSchemas(schema).find(detail => detail.sheet === sheet)?.fields;
+  const definition = fields && Object.hasOwn(fields, field) ? fields[field] : undefined;
+  return definition !== undefined && fieldSpec(definition).sensitive === true;
+}
+
+export const sensitiveFieldIssue = '敏感字段校验未通过，请按工作簿说明核查。';
+
+function validationLocation(row: WorkbookCase, { sheet = 'data', lineNo, field }: CaseValidationIssue,
+  details: readonly WorkbookDetailSchema[]): WorkbookLocation {
+  if (sheet === 'data') return { ...row.source, field };
+  const detail = details.find(entry => entry.sheet === sheet);
+  const items = detail && workbookDetailRows(row, detail);
+  const item = lineNo === undefined ? undefined : items?.find(entry => entry.lineNo === lineNo);
+  return { ...(item?.source ?? { file: row.source.file, sheet, row: 1 }), field };
+}
+
+export function assertCaseValid(row: WorkbookCase, schema: WorkbookSchema, mode: CaseValidationMode): void {
+  const details = detailSchemas(schema);
+  const failures = mode === 'seed' ? seedInputIssues(row, schema, details) : [];
+  if (schema.validateCase) {
+    const redactor = createRedactor(schema);
+    redactor.collect(row);
+    try {
+      const issues = schema.validateCase(row, { mode }).map(issue => {
+        const source = validationLocation(row, issue, details);
+        const message = isSensitiveWorkbookField(schema, source) ? sensitiveFieldIssue : redactor.redact(issue.message);
+        return new WorkbookInputError({ ...source, file: redactor.redact(source.file), sheet: redactor.redact(source.sheet),
+          field: redactor.redact(source.field), cell: redactor.redact(source.cell) }, message);
+      });
+      failures.push(...issues);
+    } catch {
+      failures.push(new WorkbookInputError(row.source, '模块条件校验未完成。请检查校验规则。'));
+    }
+  }
   const [first, ...rest] = failures;
   if (first) throw new WorkbookValidationError(first, rest);
 }
