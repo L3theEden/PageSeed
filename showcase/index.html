@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PageSeed（页籽）企业内部 Web 表单确定性填表、造数与回归工具</title>
+  <meta name="description" content="PageSeed 是面向企业内部 Web 系统的纯 CLI 确定性填表、反向采值、造数与轻量 E2E 回归工具，以 Excel 为单一业务数据源，日常执行不依赖实时大模型。">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="site-header" id="siteHeader">
+    <div class="wrap nav-bar">
+      <a class="brand" href="#top" aria-label="PageSeed 页籽 首页">
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="24" height="24" rx="5" stroke="#147A4F" stroke-width="1.75"/>
+          <path d="M10 2V26M18 2V26M2 10H26M2 18H26" stroke="#147A4F" stroke-opacity="0.22" stroke-width="1.2"/>
+          <path d="M14 21V13M14 14C14 10.5 17 8.5 20.5 8.5C20.5 12 18.2 14.5 14 14.5M14 15.5C14 12.6 11.4 10.8 8.2 10.8C8.2 13.8 10.4 15.8 14 15.8" stroke="#147A4F" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>PageSeed</span>
+        <span class="brand-cn">页籽</span>
+      </a>
+
+      <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="primaryNav" aria-label="切换导航菜单">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M3 5.5H17M3 10H17M3 14.5H17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+
+      <nav aria-label="主导航">
+        <ul class="nav-links" id="primaryNav">
+          <li><a href="#overview">定位与分工</a></li>
+          <li><a href="#architecture">架构与核心</a></li>
+          <li><a href="#onboarding">新系统接入</a></li>
+          <li><a href="#directories">目录地图</a></li>
+          <li><a href="#capabilities">安全与对账</a></li>
+          <li><a href="#cli">命令与靶场</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero + Wide Interactive Workbench Stage -->
+    <section class="hero" aria-labelledby="heroHeading">
+      <div class="wrap">
+        <div class="hero-intro">
+          <h1 class="hero-title" id="heroHeading">用 Excel 驱动企业表单</h1>
+          <p class="hero-subtitle">将企业内部 Web 页面封装为确定性 Playwright 模块，日常填表、采值、造数与回归不依赖实时大模型。</p>
+          <div class="hero-action">
+            <a class="btn-primary" href="#onboarding">查看新系统接入路线</a>
+          </div>
+        </div>
+
+        <div class="workbench" aria-label="PageSeed 交互式执行工作台">
+          <div class="workbench-bar">
+            <div class="segmented" role="tablist" aria-label="切换核心运行模式" id="workbenchTabs">
+              <button type="button" role="tab" aria-selected="true" data-wb="fill">附着原位填表</button>
+              <button type="button" role="tab" aria-selected="false" data-wb="capture">反向采值生成表格</button>
+              <button type="button" role="tab" aria-selected="false" data-wb="seed">多步多角色造数</button>
+              <button type="button" role="tab" aria-selected="false" data-wb="probe">结构探针与差异对比</button>
+            </div>
+            <span class="workbench-meta" id="wbMeta">R1 · 页面补填不提交 · 保留原窗口</span>
+          </div>
+
+          <div class="workbench-grid" id="wbStage" aria-live="polite">
+            <div class="wb-pane">
+              <div class="wb-pane-head">
+                <h2 class="wb-pane-title" id="wbLeftTitle">Excel 工作簿数据源</h2>
+                <span class="wb-pane-sub" id="wbLeftSub">data/demo/profile.xlsx</span>
+              </div>
+              <div id="wbLeftBody"></div>
+            </div>
+
+            <div class="wb-pane">
+              <div class="wb-pane-head">
+                <h2 class="wb-pane-title" id="wbCenterTitle">纯 CLI 确定性执行</h2>
+                <span class="wb-pane-sub" id="wbCenterSub">pageseed v1.2.1</span>
+              </div>
+              <pre class="wb-cmd"><code id="wbCmd"></code></pre>
+              <ul class="wb-steps" id="wbSteps"></ul>
+            </div>
+
+            <div class="wb-pane">
+              <div class="wb-pane-head">
+                <h2 class="wb-pane-title" id="wbRightTitle">已登录目标浏览器</h2>
+                <span class="wb-pane-sub" id="wbRightSub">CDP 附着会话</span>
+              </div>
+              <div class="browser-url" id="wbUrl"></div>
+              <div class="browser-fields" id="wbFields"></div>
+              <div class="browser-toast" id="wbToast"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 1: Positioning & Division of Labor -->
+    <section class="band band--white" id="overview" aria-labelledby="overviewHeading">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <h2 id="overviewHeading">把编辑交给表格，把执行交给代码</h2>
+          <p>企业内部系统往往字段繁杂、联动嵌套且带有 SSO 与内网证书限制。纯手工填表耗时易错，黑盒大模型直接点击则速度慢、不可控且存在重复提交风险。PageSeed 通过清晰的人机分工，让每一份数据与每一步操作都可校验、可复现、可审计。</p>
+        </div>
+
+        <div class="overview-grid">
+          <div class="prose-block reveal">
+            <p>PageSeed 不在运行时依赖大模型猜控件，也不把业务数据硬编码进自动化脚本。表格契约、页面定位与执行安全各自解耦：修改用例只改 Excel，页面改版只改单个模块，底层护栏对所有系统统一生效。</p>
+
+            <ul class="role-list">
+              <li>
+                <span class="role-who">业务与 QA 人员</span>
+                <span class="role-what">在 Microsoft Excel 中维护标准 .xlsx 模板，无需接触代码即可配置前导零编号、枚举别名、多明细行、占位符与条件草稿。</span>
+              </li>
+              <li>
+                <span class="role-who">开发者与 Agent</span>
+                <span class="role-what">借助结构探针与脚手架将目标页面封装为强类型 PageModule 并静态注册，一次适配即可被团队长期复用。</span>
+              </li>
+              <li>
+                <span class="role-who">L0 引擎内核</span>
+                <span class="role-what">通过 TypeScript 与 Playwright 确定性校验数据、匹配路由、检查域护栏、写入控件、读回业务结果并产出脱敏台账。</span>
+              </li>
+            </ul>
+          </div>
+
+          <figure class="artwork-figure reveal">
+            <div class="artwork-frame">
+              <img src="./assets/pageseed-readme.webp" alt="一粒种子在纸面方格中萌芽，象征业务数据在表格契约中确定性生长为页面输入" width="1280" height="720" loading="lazy">
+            </div>
+            <figcaption class="artwork-caption">
+              <h3>为什么坚持纯 CLI 形态</h3>
+              <p>PageSeed 刻意不自建终端 TUI 菜单或 Web 管理后台，而是把每一类交互寄生在团队最顺手的原生工具里：</p>
+              <ul class="parasitic-list">
+                <li><strong>表格编辑归 Excel：</strong>借助 template init、help 说明页、枚举下拉与 capture 反向采值完成数据维护。</li>
+                <li><strong>会话与登录归浏览器：</strong>直接通过 CDP 附着已登录的普通或无痕 Chrome/Edge，或使用 ps login 托管复用会话。</li>
+                <li><strong>填写反馈归页内浮层：</strong>改动的控件立即显示高亮轮廓，并在页内展示 4 秒后自动淡出的无值计数摘要。</li>
+              </ul>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 2: Layered Architecture & Core Pillars -->
+    <section class="band band--stone" id="architecture" aria-labelledby="architectureHeading">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <h2 id="architectureHeading">四层边界清晰分离，内核与业务互不污染</h2>
+          <p>为避免通用引擎、演示靶场、真实业务适配与敏感数据混杂，仓库严格划分为 L0 到 L3 四个层级，每一层都有明确的目录范围与改动红线。</p>
+        </div>
+
+        <div class="reveal">
+          <div class="segmented segmented--light" role="tablist" aria-label="选择架构层级" id="layerTabs">
+            <button type="button" role="tab" aria-selected="true" data-layer="l0">L0 引擎内核</button>
+            <button type="button" role="tab" aria-selected="false" data-layer="l1">L1 系统适配与靶场</button>
+            <button type="button" role="tab" aria-selected="false" data-layer="l2">L2 数据与运行态</button>
+            <button type="button" role="tab" aria-selected="false" data-layer="l3">L3 文档测试与技能</button>
+          </div>
+
+          <div class="layer-panel" id="layerPanel" aria-live="polite"></div>
+        </div>
+
+        <div class="pillars-wrap reveal">
+          <h2 class="pillars-title">支撑复杂企业表单的四大核心能力</h2>
+          <div class="pillars-grid">
+            <article class="pillar-cell">
+              <h3>强契约 Excel 数据与条件校验</h3>
+              <p>单份 .xlsx 支持主表字段、默认 items 明细与多个具名 details 子表。离线校验可一次汇总整张表的中文报错，并精确指向工作表名与行号，避免填到一半才发现漏填。</p>
+              <p class="pillar-tech">defineWorkbookSchema · validateCase · details · enum 别名 · {{run.id}} / {{today±Nd}} · __CLEAR__ · capture · template upgrade</p>
+            </article>
+
+            <article class="pillar-cell">
+              <h3>附着优先与双路由安全防呆</h3>
+              <p>面向 SSO 与 MFA 内部系统，直接附着已有浏览器标签页原位补填。统一解析 History 路径与 SPA 的 #/ Hash 路由，按域名白名单与黑名单优先原则阻断误操作，并保护已有手填值。</p>
+              <p class="pillar-tech">CDP 附着 · parseRoutePath · #/ Hash 路由 · allowedOrigins / blockedOrigins · --only-empty · --only / --skip · 断点续填</p>
+            </article>
+
+            <article class="pillar-cell">
+              <h3>薄核心与企业级复杂控件原语</h3>
+              <p>所有模块统一从 L0 公共入口导入原语，覆盖企业后台常见难点控件，并配套只读页面探针与动态联动差异扫描，大幅压缩陌生表单的逆向摸排成本。</p>
+              <p class="pillar-tech">src/core/index.ts · choosePortalOption · chooseCascade · radioGroupValue · fileValue · richTextValue · calendarDateValue · inFrame · probe --diff</p>
+            </article>
+
+            <article class="pillar-cell">
+              <h3>多步多角色编排与三态对账脱敏</h3>
+              <p>Scenario 支持按上一步服务端返回值动态决定后续章节、透传 params、同角色复用页面与跨 env 角色隔离。Seed 严格区分三态读回，敏感字段在单步与跨步骤台账中全链路自动脱敏。</p>
+              <p class="pillar-tech">runScenario · env 会话池 · created / rejected / unknown · 退出码 0 / 1 / 2 · runs --scenario-run · sensitive 跨步脱敏</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 3: Onboarding a New System -->
+    <section class="band band--white" id="onboarding" aria-labelledby="onboardingHeading">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <h2 id="onboardingHeading">按三级成熟度渐进接入新系统</h2>
+          <p>接入真实内部系统不必一次写完所有接口。先用脚手架建立独立目录 src/systems/&lt;system&gt;/（与内置 demo 靶场彻底隔离），按 Level 1 到 Level 3 逐步交付即可在当天投入使用。</p>
+        </div>
+
+        <div class="reveal">
+          <div class="segmented segmented--light" role="tablist" aria-label="选择系统接入成熟度级别" id="maturityTabs">
+            <button type="button" role="tab" aria-selected="true" data-level="level1">Level 1 附着填表级</button>
+            <button type="button" role="tab" aria-selected="false" data-level="level2">Level 2 契约采值与安全级</button>
+            <button type="button" role="tab" aria-selected="false" data-level="level3">Level 3 造数与回归级</button>
+          </div>
+
+          <div class="maturity-grid" id="maturityPanel" aria-live="polite"></div>
+        </div>
+
+        <div class="sop-block reveal">
+          <h2 class="pillars-title">新系统标准六步接入流程</h2>
+          <ol class="sop-list">
+            <li class="sop-step">
+              <span class="sop-num">01</span>
+              <h3>配置本机环境并自检</h3>
+              <p>生成本机环境片段并合并至受 Git 忽略的 config/environments.local.json，先跑 doctor 核查端口、凭据与来源护栏。</p>
+              <div class="sop-cmd">pageseed env init --system pilot --env uat --base-url https://uat.example.invalid --port 9222</div>
+            </li>
+            <li class="sop-step">
+              <span class="sop-num">02</span>
+              <h3>复用登录态探测页面结构</h3>
+              <p>在调试浏览器登录并打开目标表单，运行只读探针扫描控件与同源 iframe，触发条件联动后用 --diff 对比变化。</p>
+              <div class="sop-cmd">pageseed probe --url https://uat.example.invalid/#/form/new --save output/before.json</div>
+            </li>
+            <li class="sop-step">
+              <span class="sop-num">03</span>
+              <h3>脚手架生成骨架与静态注册</h3>
+              <p>一键创建系统说明、模块 schema/page、初始工作簿与测试骨架，并自动写入 src/systems/scaffolded-registry.ts。</p>
+              <div class="sop-cmd">pageseed scaffold system pilot &amp;&amp; pageseed scaffold module pilot intake</div>
+            </li>
+            <li class="sop-step">
+              <span class="sop-num">04</span>
+              <h3>编写字段契约与填读模块</h3>
+              <p>从 src/core/index.ts 导入原语，在 schema.ts 定义主表、明细与条件校验，在 page.ts 补全 urlPatterns、fill 与 readValues。</p>
+              <div class="sop-cmd">src/systems/pilot/modules/intake/{schema.ts,page.ts}</div>
+            </li>
+            <li class="sop-step">
+              <span class="sop-num">05</span>
+              <h3>生成模板、校验并原位试填</h3>
+              <p>生成带下拉校验的 .xlsx 模板，离线执行 validate 与 fill --dry-run，随后在附着浏览器使用 --only-empty 安全试填。</p>
+              <div class="sop-cmd">pageseed fill --url &lt;已打开表单网址&gt; --case CASE_001 --only-empty</div>
+            </li>
+            <li class="sop-step">
+              <span class="sop-num">06</span>
+              <h3>补齐造数读回与回归测试</h3>
+              <p>确认写入副作用与只读查询接口后实现 seed 与 scaffold scenario，最后运行类型检查与单 worker 零重试回归。</p>
+              <div class="sop-cmd">npm run check &amp;&amp; npm test</div>
+            </li>
+          </ol>
+
+          <div class="skills-strip">
+            <div class="skills-lead">
+              <h3>内置三套 Agent Skills</h3>
+              <p>若由 Coding Agent 协助接入或迭代内核，仓库在 .agents/skills/ 中预置了任务级标准操作规程。</p>
+            </div>
+            <div class="skill-item">
+              <code>pageseed-onboarding</code>
+              <p>指导陌生内部系统的环境探测、probe 扫描、脚手架创建与 Level 1 至 Level 3 分级接入。</p>
+            </div>
+            <div class="skill-item">
+              <code>pageseed-workbook</code>
+              <p>规范 WorkbookSchema、条件校验、多具名 details 明细表、capture 采值与模板无损升级。</p>
+            </div>
+            <div class="skill-item">
+              <code>pageseed-dev</code>
+              <p>约束 L0 引擎内核演进、public API 边界、Hash 路由脱敏、Scenario 熔断与测试基线。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 4: Interactive Repository Directory Map -->
+    <section class="band band--forest" id="directories" aria-labelledby="directoriesHeading">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <h2 id="directoriesHeading">每个文件夹的职责与改动红线</h2>
+          <p>按架构层级筛选或点击左侧任意目录，查看该文件夹在 PageSeed 中的定位、核心文件清单与 Git 隐私约束。</p>
+        </div>
+
+        <div class="reveal">
+          <div class="segmented" role="tablist" aria-label="按层级筛选仓库目录" id="dirFilterTabs">
+            <button type="button" role="tab" aria-selected="true" data-filter="all">全部目录</button>
+            <button type="button" role="tab" aria-selected="false" data-filter="L0">L0 引擎内核</button>
+            <button type="button" role="tab" aria-selected="false" data-filter="L1">L1 系统适配</button>
+            <button type="button" role="tab" aria-selected="false" data-filter="L2">L2 数据与运行态</button>
+            <button type="button" role="tab" aria-selected="false" data-filter="L3">L3 文档测试与技能</button>
+          </div>
+
+          <div class="dir-layout">
+            <ul class="dir-tree" id="dirTree" role="listbox" aria-label="仓库目录列表"></ul>
+            <div class="dir-detail" id="dirDetail" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 5: Risk Tiers, Three-State Seed Simulator & Safety Guardrails -->
+    <section class="band band--white" id="capabilities" aria-labelledby="capabilitiesHeading">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <h2 id="capabilitiesHeading">从只读检查到确定性造数的安全护栏</h2>
+          <p>每个命令都有明确的风险边界与防呆机制。只读检查不触碰目标系统，附着填表绝不擅自提交，正式造数遇到未知状态立即熔断。</p>
+        </div>
+
+        <div class="table-scroll reveal">
+          <table class="risk-table">
+            <thead>
+              <tr>
+                <th scope="col">风险级别</th>
+                <th scope="col">对应命令</th>
+                <th scope="col">页面与数据副作用</th>
+                <th scope="col">强制护栏机制</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="tier-cell tier-r0">R0 离线与只读</span></td>
+                <td><code>list</code>、<code>cases</code>、<code>doctor</code>、<code>env init</code>、<code>probe</code>、<code>template</code>、<code>validate</code>、<code>--dry-run</code>、<code>runs</code>、<code>inspect</code></td>
+                <td>不向目标业务系统写入任何数据；探针仅读取控件元数据，模板升级输出为新文件。</td>
+                <td>probe 默认不采集当前输入值与校验文案，OAuth 片段与查询参数自动脱敏。</td>
+              </tr>
+              <tr>
+                <td><span class="tier-cell tier-r1">R1 页面操作不提交</span></td>
+                <td><code>fill</code>（含 <code>fill --scenario</code>）、<code>capture</code>、<code>browser open</code>、<code>last</code></td>
+                <td>在已登录浏览器中填写控件或读取页面值，绝不触发业务提交按钮。</td>
+                <td>执行前校验 allowedOrigins 与 blockedOrigins，fill 场景禁止调用 seed，完成后保留窗口交人工核对。</td>
+              </tr>
+              <tr>
+                <td><span class="tier-cell tier-r2">R2 确定性造数与回归</span></td>
+                <td><code>seed</code>（单条、批量、<code>--scenario</code>）、<code>npm test</code></td>
+                <td>通过真实表单提交创建业务记录，并按业务 ID 发起只读回读确认。</td>
+                <td>仅限授权测试环境；单 worker 零重试；提交前记录反查键，遇 unknown 退出码 2 立即中止并熔断后续步骤。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="seed-sim reveal">
+          <div class="seed-sim-head">
+            <div>
+              <h3>Seed 三态对账与退出码语义</h3>
+              <p>切换三种提交读回结果，查看批量造数、多步 Scenario 与台账的确定性行为。</p>
+            </div>
+            <div class="segmented segmented--light" role="tablist" aria-label="切换 Seed 三态结果" id="seedStateTabs">
+              <button type="button" role="tab" aria-selected="true" data-seed="created">created 退出码 0</button>
+              <button type="button" role="tab" aria-selected="false" data-seed="rejected">rejected 退出码 1</button>
+              <button type="button" role="tab" aria-selected="false" data-seed="unknown">unknown 退出码 2</button>
+            </div>
+          </div>
+
+          <div class="seed-stage" id="seedStage" aria-live="polite"></div>
+        </div>
+
+        <div class="guardrails-grid reveal">
+          <div class="guardrail-col">
+            <h3>域护栏与 Hash 路由净化</h3>
+            <p>allowedOrigins 自动包含 baseUrl，全局与环境 blockedOrigins 累加且拒绝优先，在发起 CDP 请求前就拦截黑名单来源，同时防住跨域 302 重定向。OAuth 回调的 #access_token 与查询参数不会写入 .last-run.json 或续填命令。</p>
+          </div>
+          <div class="guardrail-col">
+            <h3>覆盖保护与断点局部续填</h3>
+            <p>附着填写启用 --only-empty 时会跳过已有值并严格保留数值 0 与布尔 false；也可用 --only 或 --skip 精准控制字段范围。若某个字段写入异常，输出会汇总已验证、出错与待填字段，直接给出可执行的 --only 续填命令。</p>
+          </div>
+          <div class="guardrail-col">
+            <h3>全链路敏感脱敏与最小权限</h3>
+            <p>在 schema.ts 标记 sensitive: true 后，敏感值会自动从终端日志、run.json 台账、跨步骤 Scenario 传递线索、URL 查询串与 4 秒无值浮层中脱敏，capture 也会自动跳过敏感字段。认证文件与台账默认 0600 权限，导出诊断包前需人工复核。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 6: CLI Command Reference & Demo Playground -->
+    <section class="band band--stone" id="cli" aria-labelledby="cliHeading">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <h2 id="cliHeading">常用命令速查与内置靶场体验</h2>
+          <p>按工作流切换查看常用 CLI 命令并一键复制。首次上手可直接在本地启动脱敏靶场，无需连接任何外部系统即可完整验证所有能力。</p>
+        </div>
+
+        <div class="reveal">
+          <div class="segmented segmented--light" role="tablist" aria-label="按场景筛选 CLI 命令" id="cliTabs">
+            <button type="button" role="tab" aria-selected="true" data-cli="attach">附着原位填表</button>
+            <button type="button" role="tab" aria-selected="false" data-cli="workbook">工作簿与采值</button>
+            <button type="button" role="tab" aria-selected="false" data-cli="seed">造数与台账</button>
+            <button type="button" role="tab" aria-selected="false" data-cli="onboard">探针与脚手架</button>
+            <button type="button" role="tab" aria-selected="false" data-cli="verify">检查与回归</button>
+          </div>
+
+          <ul class="cli-list" id="cliList" aria-live="polite"></ul>
+        </div>
+
+        <div class="demo-playground reveal">
+          <div>
+            <h3>L1-Ref 内置脱敏靶场（data/demo/）</h3>
+            <p>仓库自带零外部依赖的本地演示服务，覆盖企业后台典型交互形态，进程退出即清空内存数据，也是全部 118 项自动化测试的离线验证环境。</p>
+            <ul class="demo-modules">
+              <li>
+                <code>profile</code>
+                <span>员工档案基础表单：前导零文本、数字 0、复选框、覆盖保护与页面告警扫描。</span>
+              </li>
+              <li>
+                <code>delivery</code>
+                <span>级联配送表单：异步下拉、省市联动、fillEffects 级联清空保护与依赖关系。</span>
+              </li>
+              <li>
+                <code>order</code>
+                <span>含动态明细的订单表单：Portal 下拉、items 明细增删行、金额归一化与 Seed 读回。</span>
+              </li>
+              <li>
+                <code>filing-flow</code>
+                <span>多章节动态申报流程：涵盖创建、管理员启停章节、跨角色会话隔离、条件跳题校验、details 多具名明细、附件、富文本、日历与同源 iframe。</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span>两步启动本地靶场体验</span>
+              <button type="button" class="copy-btn" data-copy-target="demoQuickstart">复制</button>
+            </div>
+            <pre><code id="demoQuickstart"># 1. 安装依赖与浏览器驱动
+npm ci &amp;&amp; npx playwright install chromium
+
+# 2. 终端一：启动本地靶场（默认 127.0.0.1:4173）
+npm run demo
+
+# 3. 终端二：自检、试填与多章节造数体验
+npm run ps -- doctor
+npm run ps -- list
+npm run ps -- fill --module profile --case PROFILE_001
+npm run ps -- seed --scenario filing-flow --param sections=a --json</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <div class="footer-brand">PageSeed 页籽</div>
+        <p class="footer-motto">To carry an intention faithfully is to carry its limits with it.</p>
+        <p class="footer-meta">v1.2.1 · macOS · Node 24+ · TypeScript 5.9 · Playwright 1.65 · 118 项回归基线</p>
+      </div>
+      <nav aria-label="仓库文档链接">
+        <ul class="footer-links">
+          <li><a href="../README.md">仓库总览 README.md</a></li>
+          <li><a href="../docs/product-definition.md">产品定义与系统化分级</a></li>
+          <li><a href="../docs/internal-adapter.md">内部系统接入指南</a></li>
+          <li><a href="../docs/daily-use.md">日常使用指南</a></li>
+          <li><a href="../docs/next-phase-plan.md">Wave 6 设计与验收</a></li>
+          <li><a href="../AGENTS.md">工作约定 AGENTS.md</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

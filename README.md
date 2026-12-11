@@ -109,6 +109,7 @@ pageseed scaffold scenario <系统> <场景>
 
 注册多个系统后，离线命令需要明确指定 `--system` 或配置 `_defaults.defaultSystem`。附着命令继续从授权网址识别环境。
 
+- **项目交互式展示页**：[showcase/index.html](showcase/index.html)（独立静态 HTML 全景介绍：核心机制、分级架构、新系统接入、目录地图、安全护栏与 CLI 速查）
 - **产品与分级**：[产品定义与系统化分级](docs/product-definition.md)
 - **业务与 QA 使用**：[日常使用指南](docs/daily-use.md)（托管 `ps login`、附着直填、Excel 契约与台账排查）
 - **开发与 Agent 接入**：[内部系统接入与 Agent 极速适配指南](docs/internal-adapter.md)（环境配置、`ps scaffold`、Level 1→3 适配与提效工程抓手）
