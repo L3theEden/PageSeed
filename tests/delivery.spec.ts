@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { loadWorkbook, selectCase } from '../src/core/workbook.ts';
 import { deliveryModule } from '../src/systems/demo/modules/delivery/page.ts';
 
-const workbook = 'data/delivery.xlsx';
+const workbook = 'data/demo/delivery.xlsx';
 
 function environment(baseURL: string | undefined) {
   if (!baseURL) throw new Error('测试缺少 baseURL 配置');

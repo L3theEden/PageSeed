@@ -17,7 +17,7 @@ async function readValues(page: Page) {
 
 export const filingAdminModule = {
   schema: filingAdminSchema,
-  dataFile: 'data/filing-admin.xlsx',
+  dataFile: 'data/demo/filing-admin.xlsx',
   urlPatterns: ['/filing/*/admin'],
   autoSaveNotice: '章节开关只在点击 Save sections 后生效。',
   open: (page, environment, params) => openFilingPage(page, environment, 'admin', params),

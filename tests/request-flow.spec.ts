@@ -4,8 +4,8 @@ import { loadWorkbook, selectCase } from '../src/core/workbook.ts';
 import { deliveryModule, readDelivery, submitDelivery } from '../src/systems/demo/modules/delivery/page.ts';
 import { profileModule, submitProfile } from '../src/systems/demo/modules/profile/page.ts';
 
-const profileFile = 'data/profile.xlsx';
-const deliveryFile = 'data/delivery.xlsx';
+const profileFile = 'data/demo/profile.xlsx';
+const deliveryFile = 'data/demo/delivery.xlsx';
 const environment = (baseUrl: string) => ({ baseUrl, timeZone: 'Asia/Shanghai', manualLogin: false });
 
 test('创建员工档案，将服务端 ID 传给配送单，重开后核验关联和状态', async ({ page, baseURL }, info) => {

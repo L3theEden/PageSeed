@@ -121,7 +121,7 @@ async function seedDelivery(page: Page, data: DeliveryCase, progress: Progress):
 
 export const deliveryModule = {
   schema: deliverySchema,
-  dataFile: 'data/delivery.xlsx',
+  dataFile: 'data/demo/delivery.xlsx',
   urlPatterns: ['/delivery/new'],
   fillEffects: { country: ['city'] },
   autoSaveNotice: '本地配送页仅在点击 Save delivery 后写入，国家切换会清空当前城市。',

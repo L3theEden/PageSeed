@@ -21,7 +21,7 @@ async function readValues(page: Page) {
 
 export const filingSectionBModule = {
   schema: filingSectionBSchema,
-  dataFile: 'data/filing-section-b.xlsx',
+  dataFile: 'data/demo/filing-section-b.xlsx',
   urlPatterns: ['/filing/*/section/b'],
   fillEffects: { show_notes: ['secondary_notes'] },
   autoSaveNotice: '切换为 No 会清空补充说明。只有点击 Save section B 才会保存。',

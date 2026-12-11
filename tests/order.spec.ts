@@ -3,7 +3,7 @@ import { orderModule, removeOrderLine } from '../src/systems/demo/modules/order/
 import { loadWorkbook, selectCase } from '../src/core/workbook.ts';
 
 async function samples() {
-  return loadWorkbook('data/order.xlsx', orderModule.schema, {
+  return loadWorkbook('data/demo/order.xlsx', orderModule.schema, {
     timeZone: 'Asia/Shanghai', now: new Date('2026-12-09T17:00:00Z'), runId: 'order-check',
   });
 }

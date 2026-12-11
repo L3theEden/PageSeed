@@ -12,13 +12,13 @@ import { startMockDemo } from './support/mock-demo.ts';
 
 const execute = promisify(execFile);
 const executable = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-const dataDir = fileURLToPath(new URL('../data/', import.meta.url));
+const dataDir = fileURLToPath(new URL('../data/demo/', import.meta.url));
 const playwrightModule = new URL('../node_modules/@playwright/test/index.mjs', import.meta.url).href;
 
 async function workspace(info: TestInfo, editableAdmin = false) {
   const cwd = info.outputPath('workspace');
-  await mkdir(cwd, { recursive: true });
-  const data = join(cwd, 'data');
+  await mkdir(join(cwd, 'data'), { recursive: true });
+  const data = join(cwd, 'data', 'demo');
   if (!editableAdmin) {
     await symlink(dataDir, data, 'dir');
   } else {
@@ -169,7 +169,7 @@ test('真实主单 ID 串起仅 A 与 A+B 的场景分支并读回工作簿明�
   expect(correlated.status()).toBe(200);
   expect(await correlated.json()).toMatchObject({ records: [expect.objectContaining({ id: bothId })] });
 
-  const file = join(cwd, 'data', 'filing-admin.xlsx');
+  const file = join(cwd, 'data', 'demo', 'filing-admin.xlsx');
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(file);
   const sheet = workbook.getWorksheet('data')!;

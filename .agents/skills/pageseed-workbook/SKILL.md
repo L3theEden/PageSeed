@@ -10,7 +10,7 @@ description: Design, generate, validate, maintain, and capture PageSeed Excel (.
 ## 核心规则
 
 1. **官方工具链**：日常维护应使用 **Microsoft Excel** 编辑由 `pageseed template init` 生成的 `.xlsx` 模板；第三方表格导出兼容问题需单独核查并保留原文件只读验证。
-2. **数据与代码分离**：样例放 `data/<module>.xlsx` 或 `data/<system>/<module>.xlsx`（必须脱敏）；个人/本机真实业务用例使用受忽略的 `*.local.xlsx` 或放到 `output/`，不要把真实业务数据提交 Git。
+2. **数据与代码分离**：各系统脱敏样例统一放在 `data/<system>/<module>.xlsx`（内置靶场在 `data/demo/`）；个人/本机真实业务用例使用受忽略的 `*.local.xlsx` 或放到 `output/`，不要把真实业务数据提交 Git。
 3. **单一数据源方向**：`ps capture` 是从页面到工作簿的**单向**采值，不做 Excel 与网页的双向实时同步；敏感字段在采值时会被自动跳过。
 
 ## 常用指令链

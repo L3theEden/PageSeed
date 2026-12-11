@@ -137,8 +137,8 @@ test('CLI 从网址自动选路并复用已有普通、隐私标签，拒绝跨�
   const folder = await mkdtemp(join(tmpdir(), 'pageseed-v11-routing-'));
   const settings = join(folder, 'config/environments.json');
   await mkdir(join(folder, 'config'), { recursive: true });
-  await mkdir(join(folder, 'data'), { recursive: true });
-  await copyFile(resolve('data/profile.xlsx'), join(folder, 'data/profile.xlsx'));
+  await mkdir(join(folder, 'data/demo'), { recursive: true });
+  await copyFile(resolve('data/demo/profile.xlsx'), join(folder, 'data/demo/profile.xlsx'));
   const profile = join(folder, 'browser-profile');
   const browser = await playwright.chromium.launchPersistentContext(profile, { args: ['--remote-debugging-port=0'] });
   const [port] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');

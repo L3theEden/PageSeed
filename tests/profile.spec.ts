@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { loadWorkbook, selectCase } from '../src/core/workbook.ts';
 import { profileModule } from '../src/systems/demo/modules/profile/page.ts';
 
-const source = 'data/profile.xlsx';
+const source = 'data/demo/profile.xlsx';
 
 test('档案的独立局部填写保留跳过字段，应用 0、false 和显式清空', async ({ page, baseURL }) => {
   const rows = await loadWorkbook(source, profileModule.schema);

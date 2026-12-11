@@ -8,7 +8,7 @@ import type { ScenarioReport } from '../src/core/scenario.ts';
 
 const cli = resolve('src/cli.ts');
 const config = resolve('config/environments.json');
-const profile = resolve('data/profile.xlsx');
+const profile = resolve('data/demo/profile.xlsx');
 const execute = promisify(execFile);
 const runIdAt = (minute: string) => `2026-01-01T00-${minute}-00.000Z-00000000-0000-0000-0000-000000000000`;
 
@@ -47,10 +47,10 @@ test('runs 组合筛选，按时间降序在匹配后限制数量，保留旧台
 test('实际档案与配送场景写入两步台账，可按场景名或运行 ID 检索', async ({ baseURL, request }, info) => {
   const cwd = info.outputPath('live-scenario');
   const settings = resolve(cwd, 'environments.json');
-  await mkdir(resolve(cwd, 'data'), { recursive: true });
+  await mkdir(resolve(cwd, 'data/demo'), { recursive: true });
   await Promise.all([
-    copyFile(profile, resolve(cwd, 'data/profile.xlsx')),
-    copyFile('data/delivery.xlsx', resolve(cwd, 'data/delivery.xlsx')),
+    copyFile(profile, resolve(cwd, 'data/demo/profile.xlsx')),
+    copyFile('data/demo/delivery.xlsx', resolve(cwd, 'data/demo/delivery.xlsx')),
     writeFile(settings, JSON.stringify({ demo: { local: { baseUrl: baseURL, timeZone: 'Asia/Shanghai' } } })),
   ]);
   const cliIn = (...args: string[]) => execute(process.execPath, [cli, ...args], { cwd, timeout: 20_000 });

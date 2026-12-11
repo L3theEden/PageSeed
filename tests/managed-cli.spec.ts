@@ -9,7 +9,7 @@ import { connectAttachedPage } from '../src/core/attach.ts';
 import { reservePort, startMockDemo } from './support/mock-demo.ts';
 
 const executable = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-const sample = fileURLToPath(new URL('../data/profile.xlsx', import.meta.url));
+const sample = fileURLToPath(new URL('../data/demo/profile.xlsx', import.meta.url));
 const playwrightModule = new URL('../node_modules/@playwright/test/index.mjs', import.meta.url).href;
 
 async function terminal(cwd: string, port: number, ...command: string[]) {

@@ -63,7 +63,7 @@ test('脚手架在独立项目中生成可接入的骨架，验证从模板到�
     pilot: { local: pilot },
     demo: { local: { baseUrl: 'http://demo.example.invalid', timeZone: 'Asia/Shanghai' } },
   }));
-  await cp('data/profile.xlsx', join(root, 'data/profile.xlsx'));
+  await cp('data/demo/profile.xlsx', join(root, 'data/demo/profile.xlsx'));
   await expect(cli('cases', '--config', config, '--module', 'employee-form'))
     .rejects.toMatchObject({ stderr: expect.stringMatching(/--system.*demo、pilot/) });
   expect((await cli('cases', '--config', config, '--system', 'demo', '--module', 'profile')).stdout).toContain('PROFILE_001');

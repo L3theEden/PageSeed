@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import type { TestInfo } from '@playwright/test';
 
 const cliPath = resolve('src/cli.ts');
-const profileData = resolve('data/profile.xlsx');
+const profileData = resolve('data/demo/profile.xlsx');
 const execute = promisify(execFile);
 
 async function attachedProfile(info: TestInfo, baseURL: string) {

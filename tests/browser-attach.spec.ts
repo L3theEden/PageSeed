@@ -15,7 +15,7 @@ async function runFill(
   options: { cdpUrl: string; url: string; module: string; caseId: string; extra?: string[]; interruptAt?: string },
 ) {
   const cli = resolve('src/cli.ts');
-  const data = resolve('data', `${options.module}.xlsx`);
+  const data = resolve('data', 'demo', `${options.module}.xlsx`);
   await mkdir(cwd, { recursive: true });
   const config = join(cwd, 'config.json');
   await writeFile(config, JSON.stringify({
@@ -238,7 +238,7 @@ test('CDP 仅接受回环浏览器端点，拒绝身份信息和具体标签页�
 });
 
 test('明细覆盖保护拒绝缺失或歧义的页面回读，离线预览保留候选明细', async () => {
-  const data = selectCase(await loadWorkbook('data/order.xlsx', orderModule.schema, {
+  const data = selectCase(await loadWorkbook('data/demo/order.xlsx', orderModule.schema, {
     runId: 'item-protection', timeZone: 'Asia/Shanghai',
   }), 'ORDER_001');
   const selection = { onlyEmpty: true };

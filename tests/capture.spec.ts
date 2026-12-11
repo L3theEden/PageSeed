@@ -66,7 +66,7 @@ test.describe('采集现有浏览器表单', () => {
     expect(await readFile(out)).toEqual(original);
 
     const legacy = info.outputPath('without-case-name.xlsx');
-    await copyFile('data/profile.xlsx', legacy);
+    await copyFile('data/demo/profile.xlsx', legacy);
     await capture({ ...options, append: legacy });
     expect((await loadWorkbook(legacy, profileModule.schema)).at(-1))
       .toMatchObject({ caseId: 'MANUAL', caseName: '春节前建档', values: expected });
@@ -251,7 +251,7 @@ test.describe('采集现有浏览器表单', () => {
     const page = browser.pages()[0]!;
     await page.goto(url);
     const append = info.outputPath('locked.xlsx');
-    await copyFile('data/profile.xlsx', append);
+    await copyFile('data/demo/profile.xlsx', append);
     const original = await readFile(append);
     const lock = `${append}.pageseed-capture.lock`;
     await writeFile(lock, '由另一个操作持有', { flag: 'wx', mode: 0o600 });
@@ -294,7 +294,7 @@ test('last 只保留可复跑的路由元数据，文件权限为 0600', async (
   const filename = info.outputPath('context', '.last-run.json');
   await mkdir(info.outputPath('context'), { recursive: true });
   const context = {
-    mode: 'fill', system: 'demo', env: 'local', module: 'profile', dataFile: 'data/profile.xlsx', caseId: 'CASE_1',
+    mode: 'fill', system: 'demo', env: 'local', module: 'profile', dataFile: 'data/demo/profile.xlsx', caseId: 'CASE_1',
     url: 'http://127.0.0.1:4173/profile/new', cdpUrl: 'http://127.0.0.1:9222', incognito: true,
     overrides: { note: '测试专用临时说明' },
   } as const;

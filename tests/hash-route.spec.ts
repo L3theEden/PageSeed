@@ -273,7 +273,7 @@ test('CLI 能复跑干净 Hash 标签页，日志与运行记录省略 Hash 参�
     cwd: info.outputDir, timeout: 12_000,
   });
   const fill = (url: string, caseId: string, ...args: string[]) => run(
-    'fill', '--url', url, '--module', 'profile', '--config', config, '--data', resolve('data/profile.xlsx'),
+    'fill', '--url', url, '--module', 'profile', '--config', config, '--data', resolve('data/demo/profile.xlsx'),
     '--case', caseId, '--no-highlight', ...args,
   );
   try {

@@ -8,8 +8,8 @@ import { expect, test } from '@playwright/test';
 
 const exec = promisify(execFile);
 const cliEntry = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-const orderBook = fileURLToPath(new URL('../data/order.xlsx', import.meta.url));
-const profileBook = fileURLToPath(new URL('../data/profile.xlsx', import.meta.url));
+const orderBook = fileURLToPath(new URL('../data/demo/order.xlsx', import.meta.url));
+const profileBook = fileURLToPath(new URL('../data/demo/profile.xlsx', import.meta.url));
 const runModule = new URL('../src/core/run.ts', import.meta.url).href;
 const profileModule = new URL('../src/systems/demo/modules/profile/page.ts', import.meta.url).href;
 

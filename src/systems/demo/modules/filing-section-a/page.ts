@@ -68,7 +68,7 @@ async function fillDocument(target: Locator, value: string | null) {
 
 export const filingSectionAModule = {
   schema: filingSectionASchema,
-  dataFile: 'data/filing-section-a.xlsx',
+  dataFile: 'data/demo/filing-section-a.xlsx',
   urlPatterns: ['/filing/*/section/a'],
   fillEffects: { has_external_party: externalPartyFields },
   autoSaveNotice: '切换为 No 会清空整个外部参与方分支。草稿与正式保存均需要点击按钮。',

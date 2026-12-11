@@ -19,7 +19,7 @@ test.use({ trace: 'off' });
 
 const runFile = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-const profile = { ...profileModule, dataFile: fileURLToPath(new URL('../data/profile.xlsx', import.meta.url)) };
+const profile = { ...profileModule, dataFile: fileURLToPath(new URL('../data/demo/profile.xlsx', import.meta.url)) };
 const first = { module: 'profile', caseId: 'PROFILE_001' };
 
 function options(baseUrl: string, module: PageModule = profile) {
@@ -34,8 +34,8 @@ function options(baseUrl: string, module: PageModule = profile) {
 
 test('场景 CLI 离线预览应用参数，JSON 与台账关联同一步骤', async ({}, info) => {
   const cwd = info.outputPath('workspace');
-  await mkdir(join(cwd, 'data'), { recursive: true });
-  await copyFile(profile.dataFile, join(cwd, 'data/profile.xlsx'));
+  await mkdir(join(cwd, 'data/demo'), { recursive: true });
+  await copyFile(profile.dataFile, join(cwd, 'data/demo/profile.xlsx'));
   const configuration = join(cwd, 'settings.json');
   await writeFile(configuration, JSON.stringify({ demo: { offline: {
     baseUrl: 'http://127.0.0.1:1', timeZone: 'Asia/Shanghai', manualLogin: true,

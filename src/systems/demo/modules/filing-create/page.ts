@@ -23,7 +23,7 @@ async function readValues(page: Page) {
 
 export const filingCreateModule = {
   schema: filingCreateSchema,
-  dataFile: 'data/filing-create.xlsx',
+  dataFile: 'data/demo/filing-create.xlsx',
   urlPatterns: ['/filing/new'],
   autoSaveNotice: '申报主单在点击 Create filing 后才创建。',
   async open(page, environment) {

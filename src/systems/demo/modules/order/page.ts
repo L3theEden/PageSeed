@@ -83,7 +83,7 @@ async function readOrder(page: Page) {
 
 export const orderModule = {
   schema: orderSchema,
-  dataFile: 'data/order.xlsx',
+  dataFile: 'data/demo/order.xlsx',
   urlPatterns: ['/order/new'],
   autoSaveNotice: '订单在点击 Save order 后才写入。明细按行号更新，原有其他行保持原位。',
   async open(page: Page, environment: Environment, params?: Readonly<Record<string, string>>) {
