@@ -12,7 +12,7 @@ function recoveryCommand(options: RunOptions, caseId: string, fields: readonly s
   if (options.selection?.onlyEmpty) args.push('--only-empty');
   if (options.attach) {
     const url = new URL(options.attach.url);
-    if (isReplayablePageUrl(url)) args.push('--url', url.href);
+    if (isReplayablePageUrl(url, options.module.urlPatterns)) args.push('--url', url.href);
     else args.push('--url-clip');
     const cdp = new URL(options.attach.cdpUrl);
     if (cdp.protocol === 'ws:' || cdp.protocol === 'wss:') {
@@ -22,7 +22,7 @@ function recoveryCommand(options: RunOptions, caseId: string, fields: readonly s
     args.push('--cdp', cdp.origin);
     if (options.attach.incognito) args.push('--incognito');
     const title = options.attach.title;
-    if (title && !/[\p{C}]/u.test(title) && !urlPrivateDetails(url).some(detail => title.includes(detail))) {
+    if (title && !/[\p{C}]/u.test(title) && !urlPrivateDetails(url, true, options.module.urlPatterns).some(detail => title.includes(detail))) {
       args.push('--title', title);
     }
   }

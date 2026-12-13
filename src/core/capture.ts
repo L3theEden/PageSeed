@@ -7,7 +7,7 @@ import { assertAuthenticated } from './environment.ts';
 import { pageDetailRows } from './module.ts';
 import type { Environment, PageModule, PageValues } from './module.ts';
 import { createRedactor } from './redact.ts';
-import { assertAllowedOrigin } from './route.ts';
+import { assertAllowedOrigin, assertPageRoute } from './route.ts';
 import { checkTemplate, initTemplate } from './template.ts';
 import type { TemplateRow } from './template.ts';
 import { detailSchemas, loadWorkbook, readWorkbookFile } from './workbook.ts';
@@ -172,13 +172,15 @@ export async function capture(options: CaptureOptions) {
   if (!readValues) throw new Error('该模块没有实现 readValues，无法采集当前页面。');
   const redactor = createRedactor(module.schema);
   assertAllowedOrigin(attach.url, environment);
-  const attached = await connectAttachedPage({ ...attach, environment, openIfMissing: false });
+  assertPageRoute(attach.url, module);
+  const attached = await connectAttachedPage({ ...attach, environment, openIfMissing: false, readOnly: true, exactUrlOnly: true });
   const target = attached.page.url();
   redactor.rememberUrl(new URL(attach.url));
-  redactor.rememberUrl(new URL(target));
+  redactor.rememberUrl(new URL(target), module.urlPatterns);
   function assertTarget() {
     const current = attached.page.url();
     assertAllowedOrigin(current, environment);
+    if (current === target) assertPageRoute(current, module);
     if (current !== target) throw new Error('目标标签页在采集中已切换，未写入工作簿。');
   }
   async function readPage<T>(action: () => Promise<T>, error: string) {

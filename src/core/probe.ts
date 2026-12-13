@@ -1,11 +1,12 @@
 import { connectAttachedPage } from './attach.ts';
 import type { AttachOptions } from './attach.ts';
 import type { Environment } from './module.ts';
-import { assertAllowedOrigin, parseRoutePath, sanitizePathSegments, staticPathSegmentPattern } from './route.ts';
+import { assertAllowedOrigin, dynamicSegments, parseRoutePath, sanitizePathSegments, staticPathSegmentPattern } from './route.ts';
 
 type ProbeOptions = {
   environment: Environment;
   attach: Omit<AttachOptions, 'environment' | 'openIfMissing' | 'exactUrlOnly' | 'readOnly'>;
+  patterns?: readonly string[];
   scope?: string;
   noFrames?: boolean;
 };
@@ -17,20 +18,21 @@ interface ProbeFrame {
   skipped?: boolean;
 }
 
-function routeMetadata(url: URL) {
+function routeMetadata(url: URL, privateParts: readonly string[]) {
   const { pathname, hashPath } = parseRoutePath(url);
-  const path = sanitizePathSegments(pathname);
+  const path = sanitizePathSegments(pathname, privateParts);
   if (hashPath === undefined) return path;
-  const hash = sanitizePathSegments(hashPath);
+  const hash = sanitizePathSegments(hashPath, privateParts);
   return {
     pathname: `${path.pathname}#${hash.pathname}`,
     urlPattern: `${path.urlPattern}#${hash.urlPattern}`,
   };
 }
 
-export async function probePage({ environment, attach, scope, noFrames = false }: ProbeOptions) {
+export async function probePage({ environment, attach, patterns, scope, noFrames = false }: ProbeOptions) {
   assertAllowedOrigin(attach.url, environment);
   const target = new URL(attach.url);
+  const privateParts = dynamicSegments(target, patterns);
   const connection = await connectAttachedPage({
     ...attach, url: target.href, environment, exactUrlOnly: true, readOnly: true,
   });
@@ -38,7 +40,7 @@ export async function probePage({ environment, attach, scope, noFrames = false }
   try {
     assertAllowedOrigin(page.url(), environment);
     attach.signal?.throwIfAborted();
-    const result = await page.evaluate(({ targetUrl, scope, noFrames, staticSegment }) => {
+    const result = await page.evaluate(({ targetUrl, scope, noFrames, staticSegment, privateParts }) => {
       // Navigation can win the race between the host-side check and evaluation.
       if (location.href !== targetUrl) return { status: 'target-changed' } as const;
       const target = new URL(targetUrl);
@@ -99,7 +101,9 @@ export async function probePage({ environment, attach, scope, noFrames = false }
             rememberQuery(queryStart >= 0 && queryStart < equals ? candidate.slice(queryStart) : candidate);
           }
         }
+        privateParts.forEach(remember);
         for (const url of urls) {
+          for (const segment of url.pathname.split('/')) if (segment && !staticPathSegment.test(segment)) remember(segment);
           rememberQuery(url.search);
           const fragment = url.hash.slice(1);
           if (!fragment.startsWith('/')) {
@@ -285,7 +289,7 @@ export async function probePage({ environment, attach, scope, noFrames = false }
       }
       visit(main.children);
       return { status: 'ok', metadata: { ...main.metadata, frames } } as const;
-    }, { targetUrl: target.href, scope, noFrames,
+    }, { targetUrl: target.href, scope, noFrames, privateParts,
       staticSegment: { source: staticPathSegmentPattern.source, flags: staticPathSegmentPattern.flags } }).catch(error => {
       attach.signal?.throwIfAborted();
       assertAllowedOrigin(page.url(), environment);
@@ -298,7 +302,7 @@ export async function probePage({ environment, attach, scope, noFrames = false }
     }
     if (result.status === 'invalid-scope') throw new Error('--scope 需要有效的 CSS 选择器。');
     if (result.status === 'missing-scope') throw new Error('--scope 未匹配页面元素。');
-    return { ...routeMetadata(target), ...result.metadata };
+    return { ...routeMetadata(target, privateParts), ...result.metadata };
   } finally {
     await connection.disconnect().catch(() => {});
   }

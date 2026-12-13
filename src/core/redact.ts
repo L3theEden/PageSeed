@@ -45,8 +45,8 @@ export function createRedactor(schema: WorkbookSchema, { tokens, scalars } = red
       for (const item of workbookDetailRows(data, detail) ?? []) rememberFields(item.values, detail.sheet);
     }
   }
-  function rememberUrl(url: URL) {
-    for (const detail of urlPrivateDetails(url)) tokens.add(detail);
+  function rememberUrl(url: URL, patterns?: readonly string[]) {
+    for (const detail of urlPrivateDetails(url, true, patterns)) tokens.add(detail);
   }
   function rememberPage(values: PageValues | undefined) {
     if (!values) return;

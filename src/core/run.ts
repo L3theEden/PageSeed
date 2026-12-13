@@ -16,7 +16,7 @@ import { createOriginGuard } from './origin-guard.ts';
 import { printRecovery, recoveryProgress } from './recovery.ts';
 import { createRedactor } from './redact.ts';
 import type { redactionMemory } from './redact.ts';
-import { isReplayablePageUrl, matchesPageUrl } from './route.ts';
+import { assertPageRoute, isReplayablePageUrl, parseRoutePath } from './route.ts';
 import { createRunSession } from './session-lifecycle.ts';
 import type { SharedRunSession } from './session-lifecycle.ts';
 import {
@@ -145,6 +145,8 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const ownedSession = options.sharedSession ? undefined : createRunSession(options, log);
   const session = options.sharedSession ?? ownedSession!;
   let lastObservedUrl: string | undefined;
+  let attachedTarget: string | undefined;
+  let writing = false;
   let privateAttachedUrl = false;
   const guard = createOriginGuard(attach ? environment : undefined, () => { void session.disconnect(); },
     value => {
@@ -152,8 +154,19 @@ export async function run(options: RunOptions): Promise<RunResult> {
       if (value === lastObservedUrl) return;
       lastObservedUrl = value;
       const url = new URL(value);
-      privateAttachedUrl ||= !isReplayablePageUrl(url);
-      current.redactor.rememberUrl(url);
+      privateAttachedUrl ||= !isReplayablePageUrl(url, module.urlPatterns);
+      current.redactor.rememberUrl(url, module.urlPatterns);
+      assertPageRoute(value, module);
+      if (attachedTarget && value !== attachedTarget) {
+        // Legacy static forms may add a fragment query while handling the final input.
+        // Never allow another write on a changed target.
+        const initial = new URL(attachedTarget);
+        if (!writing || module.urlQuery || !isReplayablePageUrl(initial, module.urlPatterns) ||
+            initial.origin !== url.origin || initial.search !== url.search ||
+            parseRoutePath(initial).routePath !== parseRoutePath(url).routePath) {
+          throw new Error('目标标签页已切换，请核对原记录。');
+        }
+      }
     });
   const canCollectEvidence = () => !current.record.redaction.sensitive && !privateAttachedUrl;
   let page: Page | undefined;
@@ -181,6 +194,10 @@ export async function run(options: RunOptions): Promise<RunResult> {
     current.record.caseName = current.redactor.redact(data.caseName);
   }
   const track: Progress = (step, detail, field) => {
+    if (attach && page) {
+      guard.assert(page.url());
+      if (field?.stage === 'started' && page.url() !== attachedTarget) throw new Error('目标标签页已切换，停止后续填写。');
+    }
     recovery.track(field);
     current.progress(step, detail, field);
   };
@@ -209,6 +226,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       current.record.status = 'interrupted';
       return { exitCode: 130 };
     }
+    if (attach) attachedTarget = active.url();
     unwatch = guard.watch(active, detail => current.progress('page.dialog', detail), () => current.record.redaction.sensitive);
     while (true) {
       recovery = recoveryProgress();
@@ -216,16 +234,13 @@ export async function run(options: RunOptions): Promise<RunResult> {
       current.progress(attach ? 'page.assertAttached' : 'page.open');
       if (!attach) await module.open(active, environment, options.params);
       guard.assert(active.url());
-      if (attach && options.scenario && module.urlPatterns?.length && !matchesPageUrl(active.url(), module.urlPatterns)) {
-        throw new Error('当前附着页面与场景步骤不匹配，请在原标签页打开对应表单。');
-      }
       await assertAuthenticated(active, environment);
       guard.assert(active.url());
       await module.assertReady(active);
       guard.assert(active.url());
       if (attach) {
         const url = active.url();
-        await options.onPrepared?.(data.caseId, current.redactor.redact(url) === url ? url : undefined);
+        await options.onPrepared?.(data.caseId, !privateAttachedUrl && current.redactor.redact(url) === url ? url : undefined);
       }
       onPage = true;
       if (canCollectEvidence() && (!attach || options.trace)) {
@@ -240,6 +255,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
         progress: current.progress,
         track,
         onSelection(input) {
+          writing = true;
           effective = input;
           if (mode === 'fill' && options.selection) current.record.effectiveData = current.redactor.redactCase(input);
         },
@@ -254,6 +270,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
         if (outcome.status === 'unknown') console.error(`提交结果待确认，请先查询 ${current.redactor.redact(outcome.lookup)}`);
         return { exitCode: outcome.status === 'created' ? 0 : outcome.status === 'unknown' ? 2 : 1, outcome };
       }
+      if (attach && active.url() !== attachedTarget) await options.onPrepared?.(data.caseId);
       current.record.status = 'filled';
       current.progress('fill.handoff');
       guard.assert(active.url());
@@ -289,6 +306,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
         // The origin failure takes precedence over the page error below.
       }
     }
+    if (attach && guard.failure) await options.onPrepared?.(options.caseId);
     const detail = guard.failure?.message ?? (page && current.record.redaction.sensitive ?
       '敏感运行中止，请在浏览器核查该步骤。' : dataError(error, module));
     current.record.error = current.redactor.redact(detail);

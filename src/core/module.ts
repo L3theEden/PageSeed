@@ -39,10 +39,13 @@ export type SeedOutcome =
   | { status: 'rejected'; reason: string }
   | { status: 'unknown'; reason: string; lookup: string };
 
+export type UrlQuery = Readonly<Record<string, string | { startsWith: string; except?: readonly string[] }>>;
+
 export interface PageModule<S extends WorkbookSchema = WorkbookSchema> {
   schema: S;
   dataFile?: string;
   urlPatterns?: readonly string[];
+  urlQuery?: UrlQuery;
   fillEffects?: Readonly<Record<string, readonly string[]>>;
   autoSaveNotice: string;
   open(page: Page, environment: Environment, params?: Readonly<Record<string, string>>): Promise<void>;

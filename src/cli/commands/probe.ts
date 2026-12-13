@@ -3,6 +3,7 @@ import { loadEnvironments } from '../../core/environment.ts';
 import { diffProbeSnapshots, readProbeSnapshot, saveProbeSnapshot } from '../../core/probe-snapshot.ts';
 import { probePage } from '../../core/probe.ts';
 import { resolveEnvironmentByUrl } from '../../core/route.ts';
+import { systems } from '../../systems/registry.ts';
 import { attachedFlags, environmentFlags, show } from '../args.ts';
 import type { Command } from '../args.ts';
 import { attachedUrl } from '../target.ts';
@@ -13,12 +14,12 @@ export const probe: Command = async ({ values, usageFor }) => {
   if (!url) throw new Error('probe 需要 --url 或 --url-clip');
   if (values.scope !== undefined && !values.scope.trim()) throw new Error('--scope 不能为空');
   const config = await loadEnvironments(values.config);
-  const { environment } = resolveEnvironmentByUrl(url, config, values);
+  const { system, environment } = resolveEnvironmentByUrl(url, config, values);
   const cdpUrl = values.cdp ?? environment.cdpUrl;
   if (!cdpUrl) throw new Error('附着操作需要 --cdp 或环境的 cdpUrl');
   const baseline = values.diff ? await readProbeSnapshot(values.diff) : undefined;
   const metadata = await probePage({
-    environment,
+    environment, patterns: [...(systems.get(system)?.values() ?? [])].flatMap(module => module.urlPatterns ?? []),
     attach: { url, cdpUrl, incognito: values.incognito, title: values.title, timeoutMs: environment.timeoutMs },
     scope: values.scope, noFrames: values['no-frames'],
   });

@@ -58,7 +58,7 @@ export async function submitProfile(
 export const profileModule = {
   schema: profileSchema,
   dataFile: 'data/demo/profile.xlsx',
-  urlPatterns: ['/profile/new'],
+  urlPatterns: ['/profile/new', '/profile/new#/profile/new'],
   autoSaveNotice: '创建表单仅在点击 Save profile 后写入。',
   async open(page, environment) {
     await navigate(page, new URL('/profile/new', environment.baseUrl).href, environment);

@@ -72,7 +72,8 @@ export async function executionTarget({ values, exactReplay }: CommandContext) {
   const system = route?.system ?? selectSystem(values.system, config[environmentDefaults]?.defaultSystem);
   const module = route?.pageModule ?? knownModule ?? registeredModule(system, values.module);
   const { env: environmentName, environment } = route ?? resolveEnvironment(config, system, values.env, values.config);
-  const attach = attachmentOptions(values, url, environment, exactReplay);
+  const options = attachmentOptions(values, url, environment, exactReplay || Boolean(module.urlQuery));
+  const attach = options && { ...options, patterns: module.urlPatterns };
   if (url && values.param?.length) throw new Error('--param 仅用于托管导航，附着填写请直接提供目标 URL');
   return { system, environmentName, environment, module, attach, dataFile: values.data ?? module.dataFile };
 }

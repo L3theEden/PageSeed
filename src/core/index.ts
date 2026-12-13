@@ -6,7 +6,7 @@ export type {
   CaseValidationIssue, CaseValidationMode, DetailSchema, FieldDefinition, FieldKind, FieldOption, FieldValue,
   TypedWorkbookCase, WorkbookCase, WorkbookItem, WorkbookLocation, WorkbookOptions, WorkbookSchema,
 } from './workbook.ts';
-export type { Environment, FieldProgress, PageModule, PageValues, Progress, SeedOutcome } from './module.ts';
+export type { Environment, FieldProgress, PageModule, PageValues, Progress, SeedOutcome, UrlQuery } from './module.ts';
 export type { RunResult } from './run.ts';
 export { navigate } from './environment.ts';
 export { matchesPageUrl, parseRoutePath } from './route.ts';

@@ -1,5 +1,5 @@
 import type { Environments } from './environment.ts';
-import type { Environment, PageModule } from './module.ts';
+import type { Environment, PageModule, UrlQuery } from './module.ts';
 
 export const globalBlocklist = Symbol('global blocked origins');
 
@@ -76,8 +76,8 @@ function decodeHashDelimiters(value: string) {
   return value.replace(/%(?:25)*3d/gi, '=').replace(/%(?:25)*3f/gi, '?').replace(/%(?:25)*26/gi, '&');
 }
 
-export function sanitizePathSegments(path: string) {
-  const segments = path.split('/').map(segment => !segment || staticPathSegmentPattern.test(segment) ? segment : undefined);
+export function sanitizePathSegments(path: string, privateSegments: readonly string[] = []) {
+  const segments = path.split('/').map(segment => !segment || !privateSegments.includes(segment) && staticPathSegmentPattern.test(segment) ? segment : undefined);
   return {
     pathname: segments.map(segment => segment ?? '…').join('/'),
     urlPattern: segments.map(segment => segment ?? '*').join('/'),
@@ -88,11 +88,27 @@ export function isCleanHashRoute(url: URL): boolean {
   return !url.href.includes('?') && url.hash.startsWith('#/') && !hashValueDelimiter.test(url.hash);
 }
 
-export function isReplayablePageUrl(url: URL): boolean {
-  return !/[?#]/.test(url.href) || isCleanHashRoute(url);
+export function dynamicSegments(url: URL, patterns: readonly string[] = []) {
+  const route = parseRoutePath(url);
+  const parts = route.routePath.split('#').map(path => path.split('/'));
+  const privateParts = new Set(parts.flat().filter(part => part && !staticPathSegmentPattern.test(part)));
+  for (const pattern of patterns) {
+    if (!matchesUrlPattern(route, pattern)) continue;
+    pattern.split('#').forEach((path, i) => {
+      const segments = path.split('/');
+      parts[i]!.forEach((part, j) => {
+        if (part && (segments[j] === '*' || segments[j] === '**' || j >= segments.length)) privateParts.add(part);
+      });
+    });
+  }
+  return [...privateParts];
 }
 
-export function urlPrivateDetails(url: URL, includeHashPathIds = false): string[] {
+export function isReplayablePageUrl(url: URL, patterns?: readonly string[]): boolean {
+  return (!/[?#]/.test(url.href) || isCleanHashRoute(url)) && !dynamicSegments(url, patterns).length;
+}
+
+export function urlPrivateDetails(url: URL, includePathIds = false, patterns?: readonly string[]): string[] {
   const { hashPath, hashQuery } = parseRoutePath(url);
   const details = new Set<string>();
   function remember(raw: string) {
@@ -126,12 +142,13 @@ export function urlPrivateDetails(url: URL, includeHashPathIds = false): string[
     }
   }
 
+  if (includePathIds) dynamicSegments(url, patterns).forEach(remember);
   rememberParams(url.search);
   if (hashPath !== undefined) {
     remember(hashQuery ?? '');
     rememberHashParams(hashQuery ?? '');
     for (const segment of hashPath.split('/')) {
-      if ((includeHashPathIds && !staticPathSegmentPattern.test(segment)) || hashValueDelimiter.test(segment)) remember(segment);
+      if (hashValueDelimiter.test(segment)) remember(segment);
       if (hashValueDelimiter.test(segment)) rememberHashParams(segment);
     }
   } else {
@@ -169,9 +186,33 @@ function matchesUrlPattern(route: ParsedRoutePath, pattern: string): boolean {
   return matchesOuterPath && route.hashPath !== undefined && matchesHashPath;
 }
 
-export function matchesPageUrl(value: string, patterns: readonly string[]): boolean {
-  const route = parseRoutePath(value);
-  return patterns.some(pattern => matchesUrlPattern(route, pattern));
+function matchesQuery(url: URL, query?: UrlQuery) {
+  if (!query) return true;
+  const inner = new URLSearchParams(parseRoutePath(url).hashQuery);
+  return Object.entries(query).every(([key, rule]) => {
+    const values = (inner.has(key) ? inner : url.searchParams).getAll(key);
+    const [value] = values;
+    if (value === undefined || values.some(other => other !== value)) return false;
+    return typeof rule === 'string' ? value === rule :
+      value.startsWith(rule.startsWith) && !rule.except?.includes(value);
+  });
+}
+
+export function matchesPageUrl(value: string | URL, patterns: readonly string[], query?: UrlQuery): boolean {
+  const url = httpUrl(value, '目标网址');
+  const route = parseRoutePath(url);
+  return patterns.some(pattern => matchesUrlPattern(route, pattern)) && matchesQuery(url, query);
+}
+
+function matchesModule(url: URL, module: PageModule, explicit: boolean) {
+  return module.urlPatterns?.length ? matchesPageUrl(url, module.urlPatterns, module.urlQuery) :
+    explicit && matchesQuery(url, module.urlQuery);
+}
+
+export function assertPageRoute(value: string, module: PageModule) {
+  if (!matchesModule(httpUrl(value, '目标网址'), module, true)) {
+    throw new Error('当前附着页面与模块路径或参数不匹配，请核对原标签页。');
+  }
 }
 
 export function resolveEnvironmentByUrl(
@@ -215,14 +256,18 @@ export function resolveByUrl(
   const route = parseRoutePath(url);
   const available = systems.get(selection.system);
   if (!available) throw new Error(`系统 ${selection.system} 尚未注册，请检查模块注册表`);
-  const modules = [...available].filter(([id, pageModule]) => explicit.module !== undefined
-    ? explicit.module === id
-    : (pageModule.urlPatterns ?? []).some(pattern => matchesUrlPattern(route, pattern)));
+  const candidates = [...available].filter(([id]) => explicit.module === undefined || explicit.module === id);
+  const modules = candidates.filter(([, module]) => matchesModule(url, module, explicit.module !== undefined));
   if (modules.length > 1) {
     throw new Error(`网址匹配多个模块 ${modules.map(([id]) => id).join('、')}，请补充 --module`);
   }
   const match = modules[0];
-  if (!match) throw new Error('网址未匹配已注册模块，请补充或检查 --module');
+  if (!match) {
+    const keys = new Set(candidates.flatMap(([, module]) => module.urlPatterns?.some(pattern => matchesUrlPattern(route, pattern))
+      ? Object.keys(module.urlQuery ?? {}) : []));
+    const hint = keys.size ? `，请核对参数 ${[...keys].join('、')} 是否缺失、冲突或不符合规则` : '';
+    throw new Error(`网址未匹配已注册模块，请补充或检查 --module${hint}`);
+  }
   const [module, pageModule] = match;
   return { ...selection, module, pageModule };
 }

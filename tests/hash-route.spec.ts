@@ -357,3 +357,79 @@ test('CLI 能复跑干净 Hash 标签页，日志与运行记录省略 Hash 参�
     await context.close();
   }
 });
+
+test('A02 参数按键取内层优先、解码后精确比较，歧义与冲突不选模块', () => {
+  const patterns = ['/portal/#/requests/*', '/requests/*'];
+  const query = { tab: 'detail', view: { startsWith: 'team-', except: ['team-summary'] } };
+  const detail = { ...pageModule('detail', ...patterns), urlQuery: query };
+  const summary = { ...pageModule('summary', ...patterns), urlQuery: { ...query, tab: 'summary' } };
+  const pages = new Map([['detail', detail], ['summary', summary]]);
+  const route = (url: string, module?: string) => resolveByUrl(origin + url, { fixture: { lab: environment } },
+    new Map([['fixture', pages]]), { module });
+  const path = '/portal/#/requests/SyntheticObject?tab=detail';
+  const ok = path + '&view=team-east';
+  for (const url of [ok, path + '&view=team-%65ast&view=team-east',
+    '/portal/?view=team-east#/requests/SyntheticObject?tab=detail',
+    '/requests/SyntheticObject?tab=detail&view=team-east']) expect(route(url).module).toBe('detail');
+  expect(route(ok.replace('tab=detail', 'tab=summary')).module).toBe('summary');
+  for (const suffix of ['view=', 'view=team-summary', 'view=Team-east', 'view=team-east&view=team-west', 'view=team-east&tab=Detail']) {
+    const url = '/portal/?view=team-east#/requests/SyntheticObject?tab=detail&' + suffix;
+    for (const explicit of [undefined, 'detail']) expect(() => route(url, explicit)).toThrow(/参数 tab、view/);
+  }
+  expect(() => route('/requests/42?view=team-east')).toThrow(/参数 tab/);
+  expect(matchesPageUrl(origin + '/requests/42?tab', patterns, { tab: '' })).toBe(true);
+  expect(matchesPageUrl(origin + '/requests/42?tab=a+b', patterns, { tab: 'a b' })).toBe(true);
+  pages.set('duplicate', detail);
+  expect(() => route(ok)).toThrow(/detail、duplicate/);
+  expect(route(ok, 'detail').module).toBe('detail');
+  expect(() => route(ok, 'summary')).toThrow(/参数/);
+});
+
+test('A02 附着选路后同路径换记录阻止填写，通配标识不进探针、台账与续填', async ({ baseURL, playwright }, info) => {
+  const { context, cdpUrl } = await launchBrowser(playwright, info);
+  const { profileModule } = await import('../src/systems/demo/modules/profile/page.ts');
+  const { probePage } = await import('../src/core/probe.ts');
+  const { runScenario } = await import('../src/core/scenario.ts');
+  const { actionCounts } = await import('./support/project.ts');
+  const counts = actionCounts();
+  const target = baseURL + '/profile/new#/requests/HiddenAlpha?tab=detail&ref=HiddenReference';
+  const env = { ...environment, baseUrl: baseURL! };
+  const page = context.pages()[0]!;
+  await page.goto(target);
+  const patterns = ['/profile/new#/requests/*'];
+  const attach = { url: target, cdpUrl };
+  try {
+    await page.evaluate(() => { document.title = 'HiddenAlpha HiddenReference'; });
+    const metadata = await probePage({ environment: env, attach, patterns });
+    expect(metadata.urlPattern).toBe('/profile/new#/requests/*');
+    expect(JSON.stringify(metadata)).not.toContain('Hidden');
+    page.on('request', request => { if (request.method() === 'POST') counts.submit++; });
+    const module: PageModule = {
+      ...profileModule, urlPatterns: patterns, urlQuery: { tab: 'detail' },
+      async assertReady(active) {
+        await profileModule.assertReady(active);
+        await active.evaluate(() => history.replaceState(null, '', location.href.replace('HiddenReference', 'ChangedPrivate')));
+      },
+      async fill(active) { counts.edit++; await active.getByTestId('note').fill('unsafe'); },
+    };
+    const report = await runScenario({
+      system: 'fixture', environment: env, defaultEnv: 'lab', name: 'guard', mode: 'fill', attach,
+      resolveEnvironment: () => env, getModule: () => module,
+      async scenario(ctx) { return (await ctx.fill({ module: 'profile', caseId: 'PROFILE_001' })).exitCode; },
+    });
+    expect(report.exitCode).toBe(1);
+    expect(report.steps[0]?.error).toMatch(/切换/);
+    expect(JSON.stringify(report)).not.toMatch(/Hidden|ChangedPrivate/);
+    expect(counts).toEqual(actionCounts());
+    expect(page.isClosed()).toBe(false);
+    await expect(page.getByTestId('note')).toHaveValue('Keep this note');
+    const clean = target.split('?')[0]!;
+    const recovery = recoveryProgress().describe({ mode: 'fill', module, environment: env, system: 'fixture',
+      environmentName: 'lab', dataFile: 'sample.xlsx', caseId: 'A', attach: { cdpUrl, url: clean } },
+      'A', { caseId: 'A', values: { note: 'hello' }, source: { file: 'sample.xlsx', sheet: 'data', row: 2 } });
+    expect(recovery.command).toContain('--url-clip');
+    expect(recovery.command).not.toContain('HiddenAlpha');
+  } finally {
+    await context.close();
+  }
+});

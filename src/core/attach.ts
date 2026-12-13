@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import type { Browser, CDPSession, Page } from '@playwright/test';
 import type { Environment } from './module.ts';
-import { assertAllowedOrigin, isCleanHashRoute, parseRoutePath, sanitizePathSegments, urlPrivateDetails } from './route.ts';
+import { assertAllowedOrigin, dynamicSegments, isCleanHashRoute, parseRoutePath, sanitizePathSegments, urlPrivateDetails } from './route.ts';
 
 export type DesktopBrowserChannel = 'chrome' | 'msedge';
 
@@ -163,6 +163,7 @@ export interface AttachOptions {
   signal?: AbortSignal;
   exactUrlOnly?: boolean;
   readOnly?: boolean;
+  patterns?: readonly string[];
 }
 
 type TargetInfo = { targetId: string; type: string; title: string; url: string; browserContextId?: string };
@@ -176,17 +177,18 @@ function contextKind(target: TargetInfo, contexts: ContextInfo) {
   return '未知';
 }
 
-function displayTargets(targets: TargetInfo[], contexts: ContextInfo) {
+function displayTargets(targets: TargetInfo[], contexts: ContextInfo, patterns?: readonly string[]) {
   return targets.length ? targets.map(target => {
     const url = webUrl(target.url);
     const { pathname, hashPath, hashQuery } = parseRoutePath(url);
-    const details = urlPrivateDetails(url, true).sort((left, right) => right.length - left.length);
+    const hidden = dynamicSegments(url, patterns);
+    const details = urlPrivateDetails(url, true, patterns).sort((left, right) => right.length - left.length);
     const title = details.reduce((value, detail) => value.replaceAll(detail, '…'), target.title)
       .replace(/[\p{C}]/gu, ' ').slice(0, 100);
     const search = url.search ? '?…' : '';
-    const route = hashPath === undefined ? pathname : sanitizePathSegments(pathname).pathname;
+    const route = sanitizePathSegments(pathname, hidden).pathname;
     const hash = hashPath === undefined ? (url.hash ? '#…' : '') :
-      `#${sanitizePathSegments(hashPath).pathname}${hashQuery === undefined ? '' : '?…'}`;
+      `#${sanitizePathSegments(hashPath, hidden).pathname}${hashQuery === undefined ? '' : '?…'}`;
     return `  - [${contextKind(target, contexts)}] ${title || '无标题'} · ${url.origin}${route}${search}${hash}`;
   }).join('\n') : '  （无同源网页）';
 }
@@ -312,7 +314,7 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
     const matches = options.exactUrlOnly || exact.length ? exact : prefix;
     if (matches.length > 1) {
       const message = '多个标签页匹配，已停止。可补充精确网址、--title 或 --incognito。';
-      throw new Error(options.readOnly ? message : `${message}\n${displayTargets(matches, contexts)}`);
+      throw new Error(options.readOnly ? message : `${message}\n${displayTargets(matches, contexts, options.patterns)}`);
     }
     let page: Page | undefined;
     if (matches[0]) {
@@ -330,10 +332,12 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
       }
     } else {
       const message = '未找到匹配的已打开标签页。请在浏览器中打开表单。';
-      throw new Error(options.readOnly ? message : `${message}\n${displayTargets(relevant, contexts)}`);
+      throw new Error(options.readOnly ? message : `${message}\n${displayTargets(relevant, contexts, options.patterns)}`);
     }
     signal?.throwIfAborted();
     if (environment) assertAllowedOrigin(page.url(), environment);
+    const pinned = matches[0]?.url ?? desired.href;
+    if (page.url() !== pinned) throw new Error('目标标签页已切换或重定向，请核对原页。');
     page.setDefaultTimeout(timeoutMs);
     page.setDefaultNavigationTimeout(options.navigationTimeoutMs ?? 15_000);
     await session.detach();
@@ -343,6 +347,7 @@ export async function connectAttachedPage(options: AttachOptions): Promise<Attac
       throw new Error('目标页已切换到其他来源。请先在浏览器确认页面或完成登录。');
     }
     signal?.throwIfAborted();
+    if (page.url() !== pinned) throw new Error('目标标签页已切换，请核对原页。');
     return { browser, page, disconnect };
   } catch (error) {
     await disconnect().catch(() => {});
