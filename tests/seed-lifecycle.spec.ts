@@ -183,6 +183,7 @@ test('A14 CLI 验收失败终止批量，JSON、runs、inspect 与 clean 保留�
   const result = await cli('seed', '--system', 'demo', '--module', 'profile', '--all', '--json')
     .then(() => { throw new Error('未阻止批量'); }, error => error);
   expect(result.code).toBe(1);
+  await expect(cli('last', '--dry-run')).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('没有可复跑') });
   const parsed = JSON.parse(result.stdout);
   expect(parsed.runs).toHaveLength(1);
   const record = parsed.runs[0];
@@ -218,4 +219,26 @@ test('A02 托管入口重定向到同路径错误子表、禁止来源预检均�
     expect(result.exitCode).toBe(1);
     expect(calls).toEqual(blocked ? [] : ['lookup', 'open']);
   }
+});
+
+test('A13/A14 last 仅保留确认可交接的单条 Seed，未决结果移除旧入口', async ({ baseURL }, info) => {
+  const root = info.outputPath('last');
+  const cli = await temporaryProject(root);
+  await writeFile(join(root, 'config/environments.json'), JSON.stringify({ demo: { local: { baseUrl: baseURL, timeZone: 'UTC' } } }));
+  await mkdir(join(root, 'data/demo'), { recursive: true });
+  await writeFile(join(root, profileModule.dataFile), await readFile(profileModule.dataFile));
+  const file = join(root, 'src/systems/demo/modules/profile/page.ts');
+  await writeFile(file, (await readFile(file, 'utf8')).replace('seed: submitProfile,', `
+    seed: submitProfile,
+    async prepareSeed(row) { return { async beforeOpen() {
+      if (row.caseId === 'PROFILE_001') return { status: 'created', verified: true, businessId: 'safe', evidence: {} };
+      return { status: 'unknown', reason: '回执待核实', lookup: '按原键只读核查' };
+    } }; },`));
+  const args = ['seed', '--system', 'demo', '--module', 'profile', '--json', '--case'];
+  expect(JSON.parse((await cli(...args, 'PROFILE_001')).stdout).exitCode).toBe(0);
+  expect(JSON.parse((await cli('last', '--dry-run', '--json')).stdout).runs[0]).toMatchObject({
+    requestedCase: 'PROFILE_001', status: 'planned', mode: 'seed',
+  });
+  await expect(cli(...args, 'PROFILE_002')).rejects.toMatchObject({ code: 2 });
+  await expect(cli('last', '--dry-run')).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('没有可复跑') });
 });

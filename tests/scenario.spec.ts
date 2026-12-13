@@ -391,7 +391,7 @@ test('A02 附着场景跨步骤和就绪期间换记录时，禁止写入新对�
       const edited: string[] = [];
       const common = options(baseURL!, {
         ...profile, urlQuery: { tab: 'detail' },
-        async readIdentity(active) { return change === 'between-routes' ? 'constant' : identity; },
+        async readIdentity() { return change === 'between-routes' ? 'constant' : identity; },
         async assertReady(active) {
           await profile.assertReady(active);
           if (change === 'during-ready') identity = 'PrivateOther';

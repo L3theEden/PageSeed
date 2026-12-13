@@ -11,7 +11,7 @@ test.use({ trace: 'off', screenshot: 'off' });
 
 async function fixture(demo: string) {
   const counts = actionCounts();
-  const state = { fault: '', id: '', counts };
+  const state = { fault: '', id: '', counts, afterCommit: async () => {} };
   const server = createServer(async (req, res) => {
     const path = req.url!;
     const submit = req.method === 'POST';
@@ -33,12 +33,14 @@ async function fixture(demo: string) {
     let output = await response.text();
     if (submit) {
       state.id = JSON.parse(output).id;
+      if (state.fault === 'closed') await state.afterCommit();
       if (state.fault === 'lost') { res.destroy(); return; }
       if (state.fault === 'timeout') return;
       if (state.fault === 'wrong-id') output = JSON.stringify({ id: 'P-9999999' });
     }
     if (path.startsWith('/api/profiles?')) {
       if (state.fault === 'login') { res.writeHead(401).end(); return; }
+      if (state.fault === 'login-changed') res.setHeader('Set-Cookie', 'fixture_session=changed; Path=/');
       if (state.fault === 'delayed') output = JSON.stringify({ records: [] });
       if (state.fault === 'duplicate') {
         const { records } = JSON.parse(output);
@@ -62,15 +64,19 @@ async function fixture(demo: string) {
   } };
 }
 
-for (const fault of ['none', 'lost', 'timeout', 'gateway', 'redirect', 'wrong-id', 'difference']) {
+for (const fault of ['none', 'lost', 'closed', 'timeout', 'gateway', 'redirect', 'wrong-id', 'difference']) {
   test('A12/A13/A14 本地存储独立读回，重启只查询且至多转发一次 · ' + fault, async ({ baseURL }, info) => {
     const { state, baseUrl, stop } = await fixture(baseURL!);
     const directory = info.outputPath('private');
     let dataFile = 'data/demo/profile.xlsx';
     const reports: RunReport[] = [];
+    const adapter = recoverableProfile(directory);
     const attempt = (dryRun = false) => run({
       mode: 'seed', system: 'demo', environmentName: 'local', environment: { baseUrl, timeZone: 'UTC', manualLogin: false, role: 'local' },
-      dataFile, caseId: 'PROFILE_001', module: recoverableProfile(directory), dryRun, json: true,
+      dataFile, caseId: 'PROFILE_001', module: { ...adapter, async seed(page, input, progress) {
+        state.afterCommit = () => page.close();
+        return adapter.seed!(page, input, progress);
+      } }, dryRun, json: true,
       overrides: ['display_name=Private-{{run.id}}-{{today}}'],
       onReport: report => reports.push(report),
     });
@@ -96,7 +102,7 @@ for (const fault of ['none', 'lost', 'timeout', 'gateway', 'redirect', 'wrong-id
       if (fault === 'lost') await rm(journal);
       dataFile = info.outputPath('renamed.xlsx');
       await copyFile('data/demo/profile.xlsx', dataFile);
-      if (fault === 'lost') for (const unavailable of ['delayed', 'duplicate', 'login']) {
+      if (fault === 'lost') for (const unavailable of ['delayed', 'duplicate', 'login', 'login-changed']) {
         state.fault = unavailable;
         expect((await attempt()).exitCode).toBe(2);
         expect(state.counts.submit).toBe(1);

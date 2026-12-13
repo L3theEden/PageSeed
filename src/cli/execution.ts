@@ -46,22 +46,28 @@ export async function executeCases(context: CommandContext, mode: 'fill' | 'vali
   const selection = only || skip || values['only-empty'] ? { only, skip, onlyEmpty: values['only-empty'] } : undefined;
   const report = executionReport(values.json);
   let code = 0;
+  const rememberTarget = async (prepared: string, attachedUrl?: string) => {
+    if (mode === 'validate') return;
+    if (values.param?.length || (attach && (!attachedUrl || attach.title))) return clearLastRun();
+    await writeLastRun({
+      mode, system, env: environmentName, module: module.schema.moduleId, dataFile: resolve(dataFile),
+      caseId: prepared, config: values.config && resolve(values.config), url: attachedUrl,
+      cdpUrl: attach?.cdpUrl, incognito: attach?.incognito,
+    });
+  };
   for (const caseId of caseIds) {
     const result = await run({
       mode, system, environmentName, environment, module, dataFile, caseId,
       overrides: values.set, params, attach, ...report.options,
       dryRun: values['dry-run'], trace: values.trace, record: values.record, selection,
       noHighlight: values['no-highlight'], configFile: values.config,
-      onPrepared: mode === 'validate' ? undefined : async (prepared, attachedUrl) => {
-        if (values.param?.length || (attach && (!attachedUrl || attach.title))) return clearLastRun();
-        await writeLastRun({
-          mode, system, env: environmentName, module: module.schema.moduleId, dataFile: resolve(dataFile),
-          caseId: prepared, config: values.config && resolve(values.config), url: attachedUrl,
-          cdpUrl: attach?.cdpUrl, incognito: attach?.incognito,
-        });
-      },
+      // Do not leave a replayable Seed handle while a submission is pending.
+      onPrepared: mode === 'seed' ? () => clearLastRun() : rememberTarget,
     });
     if (result.outcome?.status === 'created' && result.outcome.verified === false) return report.finish(1);
+    if (mode === 'seed' && caseIds.length === 1 && !values.all && result.outcome?.status === 'created') {
+      await rememberTarget(caseId).catch(() => console.error('已创建记录，快捷复跑入口未保存，请核对台账。'));
+    }
     if (values['copy-id'] && result.outcome?.status === 'created') {
       try {
         copyBusinessId(result.outcome.businessId);

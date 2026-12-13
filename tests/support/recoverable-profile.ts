@@ -39,7 +39,9 @@ export function recoverableProfile(directory: string): PageModule {
           const read = async (path: string) => {
             const response = await page.request.get(endpoint(path), { maxRedirects: 0, maxRetries: 0, timeout: 2000 });
             if (!response.ok()) throw new Error('查询失败');
-            return response.json();
+            const payload = await response.json();
+            await verifySession(page);
+            return payload;
           };
           const { records } = await read('/api/profiles?correlation_ref=' + encodeURIComponent(reference));
           if (!Array.isArray(records)) return unresolved;
