@@ -294,3 +294,33 @@ test('A10 续填排除定位列，明细单独给出行号，私有参数只给�
   expect(report.guidance.join('')).toMatch(/托管.*覆写.*导航.*明细/);
   expect(JSON.stringify(report)).not.toMatch(/private-|warehouse|sku|requestKey/);
 });
+
+test('A08/A09 写主表后原有定位行消失或旁行换标识，不得按新增行继续写', async ({ page }) => {
+  for (const change of ['removed', 'replaced', 'unreadable']) {
+    const state = stockPage();
+    state.details.lines.push({ line_no: 3, warehouse: 'C', sku: '001', kind: '', attachment: '' });
+    const writes: string[] = [];
+    const adapter: PageModule = {
+      ...identityModule,
+      async readValues() {
+        const snapshot: PageValues = structuredClone(state);
+        if (writes.length && change === 'unreadable') delete snapshot.details;
+        return snapshot;
+      },
+      async fill(_page, input) {
+        if (input.values.note) {
+          writes.push('note');
+          state.note = String(input.values.note);
+          if (change === 'removed') state.details.lines.splice(1, 1);
+          if (change === 'replaced') state.details.lines[2]!.sku = 'PrivateReplacement';
+        } else writes.push('lines');
+      },
+    };
+    const attempt = fillCase({ page, data: stock, options: { module: adapter, mode: 'fill', selection: { onlyEmpty: true } },
+      assertOrigin() {}, onSelection() {}, track() {}, progress(_label, value) {
+        expect(JSON.stringify(value) ?? '').not.toMatch(/PrivateReplacement|private-ticket|001/);
+      }, redactor: createRedactor(adapter.schema, undefined, adapter) });
+    await expect(attempt).rejects.toThrow(/lines\[\d+\]\.(warehouse|sku).*意外联动/);
+    expect(writes).toEqual(['note']);
+  }
+});

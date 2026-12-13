@@ -25,7 +25,9 @@ function compareFields(fields: WorkbookSchema['fields'], input: WorkbookCase['va
       action: locating ? '定位' : protectedFields?.has(field) ? '跳过(已有值)' : value === undefined ? '跳过' : value === null ? '清空' : '填写',
       before: sensitive ? masked : before[field],
       after: sensitive ? masked : after[field],
-      linkedChange: !locating && value === undefined && changed && (hasValue(before[field]) || hasValue(after[field])),
+      // A disappearing or replaced identity must not make an existing row look like a new insertion.
+      linkedChange: changed && (locating ? hasValue(before[field]) :
+        value === undefined && (hasValue(before[field]) || hasValue(after[field]))),
       changed,
     };
   });
@@ -36,10 +38,10 @@ function observe(before: PageValues, after: PageValues, data: WorkbookCase, modu
   for (const detail of detailSchemas(module.schema)) {
     const beforeRows = pageDetailRows(before, detail);
     const afterRows = pageDetailRows(after, detail);
-    if (!beforeRows || !afterRows) continue;
+    if (!beforeRows && !afterRows) continue;
     const inputs = new Map(workbookDetailRows(data, detail)?.map(item => [item.lineNo, item.values]));
-    const prior = new Map(beforeRows.map(item => [item.line_no, item]));
-    const current = new Map(afterRows.map(item => [item.line_no, item]));
+    const prior = new Map(beforeRows?.map(item => [item.line_no, item]));
+    const current = new Map(afterRows?.map(item => [item.line_no, item]));
     const protectedRows = detail.isLegacyItems ? protectedFields?.items : protectedFields?.details.get(detail.key);
     const lineNos = [...new Set([...inputs.keys(), ...prior.keys(), ...current.keys()])].sort((a, b) => a - b);
     for (const lineNo of lineNos) {
