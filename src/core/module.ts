@@ -46,6 +46,9 @@ export interface PageModule<S extends WorkbookSchema = WorkbookSchema> {
   dataFile?: string;
   urlPatterns?: readonly string[];
   urlQuery?: UrlQuery;
+  /** Read-only identity inputs, never write these as fields. */
+  contextFields?: readonly string[];
+  detailContextFields?: Readonly<Record<string, readonly string[]>>;
   fillEffects?: Readonly<Record<string, readonly string[]>>;
   autoSaveNotice: string;
   open(page: Page, environment: Environment, params?: Readonly<Record<string, string>>): Promise<void>;

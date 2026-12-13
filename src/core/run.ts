@@ -7,7 +7,7 @@ import type { AttachOptions } from './attach.ts';
 import { formatTable } from './console-table.ts';
 import { assertAuthenticated } from './environment.ts';
 import { fillCase, nextFillCase } from './fill-loop.ts';
-import { checkSelection, selectFill, shellWord } from './fill-selection.ts';
+import { checkSelection, FillProtectionError, selectFill, shellWord } from './fill-selection.ts';
 import type { FillSelection } from './fill-selection.ts';
 import type { FieldComparison } from './highlight.ts';
 import { runsRoot } from './ledger.ts';
@@ -236,7 +236,17 @@ export async function run(options: RunOptions): Promise<RunResult> {
       guard.assert(active.url());
       await assertAuthenticated(active, environment);
       guard.assert(active.url());
-      await module.assertReady(active);
+      let identity: string | undefined;
+      async function assertIdentity() {
+        if (!module.readIdentity) return;
+        guard.assert(active.url());
+        const observed = await module.readIdentity(active).catch(() => '');
+        guard.assert(active.url());
+        if (!observed || identity !== undefined && identity !== observed) throw new Error('无法确认同一记录和会话，已停止操作。');
+        identity = observed;
+      }
+      await module.assertReady(active, 'fill');
+      await assertIdentity();
       guard.assert(active.url());
       if (attach) {
         const url = active.url();
@@ -250,7 +260,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       }
       await fillCase({
         page: active, data, options,
-        assertOrigin: guard.assert,
+        assertOrigin: guard.assert, assertIdentity,
         redactor: current.redactor,
         progress: current.progress,
         track,
@@ -261,6 +271,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
         },
       });
       if (mode === 'seed') {
+        await assertIdentity();
         current.progress('seed.start');
         const outcome = await module.seed!(active, data, current.progress);
         current.record.outcome = current.redactor.redact(outcome);
@@ -307,7 +318,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       }
     }
     if (attach && guard.failure) await options.onPrepared?.(options.caseId);
-    const detail = guard.failure?.message ?? (page && current.record.redaction.sensitive ?
+    const detail = guard.failure?.message ?? (page && current.record.redaction.sensitive && !(error instanceof FillProtectionError) ?
       '敏感运行中止，请在浏览器核查该步骤。' : dataError(error, module));
     current.record.error = current.redactor.redact(detail);
     console.error(`${current.record.steps.at(-1)?.step ?? 'run'} ${current.record.error}`);

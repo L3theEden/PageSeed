@@ -53,8 +53,9 @@ export function recoveryProgress() {
     describe(options: RunOptions, caseId: string, effective: WorkbookCase) {
       const failed = [...pending.values()].at(-1);
       const retryField = failed?.lineNo === undefined && failed?.detail === undefined ? failed?.field : undefined;
-      const remaining = Object.keys(effective.values).filter(key => !completed.has(key) && key !== retryField);
-      const fields = retryField && Object.hasOwn(effective.values, retryField) ? [retryField, ...remaining] : remaining;
+      const context = options.module.contextFields ?? [];
+      const remaining = Object.keys(effective.values).filter(key => !context.includes(key) && !completed.has(key) && key !== retryField);
+      const fields = retryField && !context.includes(retryField) && Object.hasOwn(effective.values, retryField) ? [retryField, ...remaining] : remaining;
       const command = fields.length ? recoveryCommand(options, caseId, fields) : undefined;
       const detailProgress = detailSchemas(options.module.schema).flatMap(detail =>
         (workbookDetailRows(effective, detail) ?? []).map(row => {
@@ -62,12 +63,22 @@ export function recoveryProgress() {
           const completed: string[] = [];
           const remaining: string[] = [];
           for (const field of Object.keys(row.values)) {
+            if (options.module.detailContextFields?.[detail.key]?.includes(field)) continue;
             const fields = verifiedDetails.has(key(field, row.lineNo, location)) ? completed : remaining;
             fields.push(field);
           }
           return { sheet: detail.sheet, lineNo: row.lineNo, completed, remaining };
         }));
-      return { completed: [...completed], failed, remaining, command, ...(detailProgress.length && { detailProgress }) };
+      const pendingLines = detailProgress.filter(row => row.remaining.length);
+      const guidance = [
+        options.attach ? '保留原页，核对记录与已填值。' : '托管重开会打开新表单，先确认目标与当前状态。',
+        ...(options.overrides?.length ? ['核对临时覆写，不在命令历史保留敏感值。'] : []),
+        ...(Object.keys(options.params ?? {}).length ? ['重新核对导航参数。'] : []),
+        ...(command?.includes('--url-clip') ? ['核对原页后复制网址，使用 --url-clip。'] : []),
+        ...(pendingLines.length ? ['明细需逐行核对，--only 不含明细。确认标识后仅补空位。'] : []),
+      ];
+      return { completed: [...completed].filter(key => !context.includes(key)), failed, remaining, command, guidance,
+        ...(detailProgress.length && { detailProgress }) };
     },
   };
 }

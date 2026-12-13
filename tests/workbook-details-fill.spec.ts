@@ -169,3 +169,128 @@ test('明细续填进度按表、行和字段分别保留，主表续填命令�
   progress.track({ field: 'title', stage: 'verified' });
   expect(progress.describe(options, data.caseId, data).command).toBeUndefined();
 });
+
+const identityModule: PageModule = {
+  ...module,
+  schema: {
+    moduleId: 'stock', version: 1,
+    fields: { requestKey: 'text', region: 'text', city: 'text', pickupPoint: 'text', method: 'text', note: 'text' },
+    details: { lines: { fields: { warehouse: 'text', sku: 'text', kind: 'text', attachment: 'text' } } },
+  },
+  contextFields: ['requestKey'], detailContextFields: { lines: ['warehouse', 'sku'] },
+  fillEffects: { region: ['city'], city: ['pickupPoint'], pickupPoint: ['region'], method: ['details.lines'],
+    'lines.kind': ['lines.attachment'] },
+  async readValues() { return {}; },
+};
+const stock: WorkbookCase = {
+  ...data, items: undefined, values: { requestKey: 'private-ticket', region: 'R', city: 'C', method: 'pickup', note: 'update' },
+  details: { lines: ['A', 'B'].map((warehouse, i) => row('lines', i + 1, { warehouse, sku: '001', kind: 'new' })) },
+};
+const stockPage = () => ({
+  requestKey: 'private-ticket', region: '', city: '', pickupPoint: 'terminal', method: '', note: '',
+  details: { lines: [
+    { line_no: 1, warehouse: 'A', sku: '001', kind: '', attachment: 'existing' },
+    { line_no: 2, warehouse: 'B', sku: '001', kind: '', attachment: '' },
+  ] },
+});
+
+test('A07–A09 定位上下文不参与选列，循环联动和整表联动只保护实际受影响的行', async () => {
+  const { checkSelection } = await import('../src/core/fill-selection.ts');
+  const protect = { onlyEmpty: true };
+  const plan = selectFill(stock, identityModule, protect, stockPage());
+  expect(plan.effective.values).toEqual({ requestKey: 'private-ticket', note: 'update' });
+  expect(plan.effective.details?.lines).toEqual([stock.details!.lines![1]]);
+  expect(plan.protectedFields.main).toEqual(new Set(['region', 'city', 'method']));
+  expect(plan.protectedFields.details.get('lines')?.get(1)).toEqual(new Set(['kind']));
+  for (const option of [{ only: ['requestKey'] }, { skip: ['requestKey'] }]) {
+    expect(() => checkSelection(identityModule, option)).toThrow('定位字段');
+  }
+  const only = selectFill(stock, identityModule, { only: ['note'] }, stockPage()).effective;
+  expect(only.values).toEqual({ requestKey: 'private-ticket', note: 'update' });
+  expect(only.details).toBeUndefined();
+  const skip = selectFill(stock, identityModule, { skip: ['note'] }, stockPage()).effective;
+  expect(skip.details).toEqual(stock.details);
+  expect(skip.values).not.toHaveProperty('note');
+  expect(skip.values.requestKey).toBeDefined();
+  const blank = { ...stockPage(), pickupPoint: '', details: { lines: [{ line_no: 9 }] } };
+  expect(selectFill(stock, identityModule, protect, blank).effective.values).toEqual(stock.values);
+  expect(() => selectFill(stock, identityModule, protect, { ...stockPage(), pickupPoint: undefined })).toThrow('pickupPoint');
+  expect(() => selectFill(stock, identityModule, protect, { ...stockPage(), requestKey: 'other' })).toThrow('data.requestKey');
+  for (const [warehouse, sku] of [[0, false], [false, '0001']] as const) {
+    const sample = { ...stock, details: { lines: [row('lines', 1, { warehouse, sku, kind: 'new' })] } };
+    const seen = { ...stockPage(), details: { lines: [{ line_no: 1, warehouse, sku, kind: '', attachment: '' }] } };
+    expect(selectFill(sample, identityModule, protect, seen).effective.details).toEqual(sample.details);
+    const mismatch = { ...seen, details: { lines: [{ ...seen.details.lines[0]!, sku: String(sku) === '0001' ? '1' : 'false' }] } };
+    expect(() => selectFill(sample, identityModule, protect, mismatch)).toThrow('lines[1].sku');
+  }
+});
+
+test('A09 交换、重复、缺列和次键变化均在主表首次写入前失败，信息不含标识值', async ({ page }) => {
+  const [a, b] = stockPage().details.lines;
+  const invalid = [
+    [{ ...b!, line_no: 1 }, { ...a!, line_no: 2 }],
+    [a!, { ...a!, line_no: 2 }], [a!, { ...b!, line_no: 1 }],
+    [a!, { ...b!, sku: 'secret-changed' }], [a!, { ...b!, sku: '' }],
+    [a!, { line_no: 2, warehouse: 'B', sku: '001', attachment: '' }],
+    [a!, { ...b!, attachment: undefined }],
+  ];
+  let writes = 0;
+  for (const lines of invalid) {
+    const attempt = fillCase({ page, data: stock, options: { mode: 'fill', selection: { onlyEmpty: true },
+      module: { ...identityModule, async readValues() { return { ...stockPage(), details: { lines } }; }, async fill() { writes++; } } },
+      assertOrigin() {}, onSelection() {}, track() {}, progress() {}, redactor: createRedactor(identityModule.schema) });
+    await expect(attempt).rejects.toThrow(/lines\[\d+\]\.(line_no|warehouse|sku|kind|attachment)/);
+    await expect(attempt).rejects.not.toThrow(/001|secret-changed|private-ticket/);
+  }
+  expect(writes).toBe(0);
+});
+
+test('A08 核对上下文后只更新 B 行，意外联动时保留现场并阻止下一次写入', async ({ page }) => {
+  for (const unexpected of [false, true]) {
+    const state = stockPage();
+    const writes: string[] = [];
+    const adapter: PageModule = {
+      ...identityModule,
+      async readValues() { return structuredClone(state); },
+      async fill(_page, input) {
+        expect(input.values.requestKey).toBe('private-ticket');
+        if (input.values.note) {
+          writes.push('note');
+          state.note = String(input.values.note);
+          if (unexpected) state.details.lines[0]!.attachment = '';
+        }
+        for (const item of input.details?.lines ?? []) {
+          expect(item.values).toEqual({ warehouse: 'B', sku: '001', kind: 'new' });
+          state.details.lines[item.lineNo - 1]!.kind = String(item.values.kind);
+          writes.push('lines.' + item.lineNo);
+        }
+      },
+    };
+    const attempt = fillCase({ page, data: stock, options: { module: adapter, mode: 'fill', selection: { onlyEmpty: true } },
+      assertOrigin() {}, onSelection() {}, track() {}, progress() {}, redactor: createRedactor(adapter.schema) });
+    if (unexpected) await expect(attempt).rejects.toThrow('lines[1].attachment 出现意外联动');
+    else await attempt;
+    expect(writes).toEqual(unexpected ? ['note'] : ['note', 'lines.2']);
+    expect(state.details.lines[0]!.attachment).toBe(unexpected ? '' : 'existing');
+    expect(state.details.lines[0]!.kind).toBe('');
+    expect(state.details.lines[1]!.kind).toBe(unexpected ? '' : 'new');
+  }
+});
+
+test('A10 续填排除定位列，明细单独给出行号，私有参数只给检查提示', () => {
+  const options: RunOptions = {
+    mode: 'fill', system: 'fixture', environmentName: 'lab', environment: { baseUrl: 'http://127.0.0.1', timeZone: 'UTC', manualLogin: false },
+    module: identityModule, dataFile: 'sample.xlsx', caseId: stock.caseId, params: { id: 'private-param' },
+    overrides: ['note=private-override'], selection: { onlyEmpty: true },
+  };
+  const progress = recoveryProgress();
+  const input = selectFill(stock, identityModule, options.selection!, stockPage()).effective;
+  expect(progress.describe(options, stock.caseId, input).command).toMatch(/--only note --only-empty$/);
+  progress.track({ field: 'note', stage: 'verified' });
+  progress.track({ field: 'kind', lineNo: 2, detail: 'lines', stage: 'started' });
+  const report = progress.describe(options, stock.caseId, input);
+  expect(report.command).toBeUndefined();
+  expect(report.detailProgress).toEqual([{ sheet: 'lines', lineNo: 2, completed: [], remaining: ['kind'] }]);
+  expect(report.guidance.join('')).toMatch(/托管.*覆写.*导航.*明细/);
+  expect(JSON.stringify(report)).not.toMatch(/private-|warehouse|sku|requestKey/);
+});

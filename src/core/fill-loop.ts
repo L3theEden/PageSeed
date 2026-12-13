@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { selectFill } from './fill-selection.ts';
+import { fieldInputs, FillProtectionError, hasValue, selectFill } from './fill-selection.ts';
 import type { ProtectedFillFields } from './fill-selection.ts';
 import { highlightFill } from './highlight.ts';
 import type { FieldComparison } from './highlight.ts';
@@ -13,24 +13,25 @@ import type { WorkbookCase, WorkbookSchema } from './workbook.ts';
 
 function compareFields(fields: WorkbookSchema['fields'], input: WorkbookCase['values'],
   before: Record<string, unknown>, after: Record<string, unknown>, protectedFields?: ReadonlySet<string>,
-  row?: { lineNo: number; detail?: string }): FieldComparison[] {
+  row?: { lineNo: number; detail?: string }, contexts: readonly string[] = []): FieldComparison[] {
   return Object.entries(fields).map(([field, specification]) => {
     const value = Object.hasOwn(input, field) ? input[field] : undefined;
-    const sensitive = fieldSpec(specification).sensitive;
+    const locating = contexts.includes(field);
+    const sensitive = locating || fieldSpec(specification).sensitive;
     const changed = JSON.stringify(before[field]) !== JSON.stringify(after[field]);
     return {
       field, ...row,
-      action: protectedFields?.has(field) ? '跳过(已有值)' : value === undefined ? '跳过' : value === null ? '清空' : '填写',
+      action: locating ? '定位' : protectedFields?.has(field) ? '跳过(已有值)' : value === undefined ? '跳过' : value === null ? '清空' : '填写',
       before: sensitive ? masked : before[field],
       after: sensitive ? masked : after[field],
-      linkedChange: value === undefined && changed,
+      linkedChange: !locating && value === undefined && changed && (hasValue(before[field]) || hasValue(after[field])),
       changed,
     };
   });
 }
 
 function observe(before: PageValues, after: PageValues, data: WorkbookCase, module: PageModule, protectedFields?: ProtectedFillFields) {
-  const summary = compareFields(module.schema.fields, data.values, before, after, protectedFields?.main);
+  const summary = compareFields(module.schema.fields, data.values, before, after, protectedFields?.main, undefined, module.contextFields);
   for (const detail of detailSchemas(module.schema)) {
     const beforeRows = pageDetailRows(before, detail);
     const afterRows = pageDetailRows(after, detail);
@@ -43,7 +44,7 @@ function observe(before: PageValues, after: PageValues, data: WorkbookCase, modu
     for (const lineNo of lineNos) {
       const row = detail.isLegacyItems ? { lineNo } : { lineNo, detail: detail.key };
       summary.push(...compareFields(detail.fields, inputs.get(lineNo) ?? {}, prior.get(lineNo) ?? {},
-        current.get(lineNo) ?? {}, protectedRows?.get(lineNo), row));
+        current.get(lineNo) ?? {}, protectedRows?.get(lineNo), row, module.detailContextFields?.[detail.key]));
     }
   }
   return summary;
@@ -54,13 +55,14 @@ interface FillAttempt {
   data: WorkbookCase;
   options: Pick<RunOptions, 'mode' | 'module' | 'selection' | 'noHighlight'>;
   assertOrigin(url: string): void;
+  assertIdentity?(): Promise<void>;
   redactor: ReturnType<typeof createRedactor>;
   progress: Progress;
   track: Progress;
   onSelection(effective: WorkbookCase): void;
 }
 
-export async function fillCase({ page, data, options, assertOrigin, redactor, progress, track, onSelection }: FillAttempt) {
+export async function fillCase({ page, data, options, assertOrigin, assertIdentity, redactor, progress, track, onSelection }: FillAttempt) {
   const { mode, module, selection, noHighlight } = options;
   progress('page.fill');
   assertOrigin(page.url());
@@ -68,16 +70,50 @@ export async function fillCase({ page, data, options, assertOrigin, redactor, pr
   assertOrigin(page.url());
   redactor.rememberPage(before);
 
+  if (!before && (selection?.onlyEmpty || module.contextFields?.length || module.detailContextFields)) {
+    throw new FillProtectionError('无法核实当前页面字段，停止填写');
+  }
   const planned = mode === 'fill' ? selectFill(data, module, selection ?? {}, before) : undefined;
   const effective = planned?.effective ?? data;
   onSelection(effective);
-  assertOrigin(page.url());
-  await module.fill(page, effective, track);
-  assertOrigin(page.url());
-
-  const after = await module.readValues?.(page);
-  assertOrigin(page.url());
-  redactor.rememberPage(after);
+  const granular = mode === 'fill' && (module.contextFields || module.detailContextFields || module.readIdentity ||
+    selection?.onlyEmpty && (module.fillEffects || !detailSchemas(module.schema).length));
+  let after = before;
+  for (const input of granular ? fieldInputs(effective, module) : [effective]) {
+    await assertIdentity?.();
+    assertOrigin(page.url());
+    const prior = after;
+    await module.fill(page, input, (step, detail, field) => {
+      assertOrigin(page.url());
+      if (field) {
+        const keys = field.lineNo === undefined ? module.contextFields : module.detailContextFields?.[field.detail ?? 'items'];
+        if (keys?.includes(field.field)) throw new FillProtectionError('禁止改写定位字段');
+      }
+      track(step, detail, field);
+    });
+    assertOrigin(page.url());
+    await assertIdentity?.();
+    after = await module.readValues?.(page);
+    assertOrigin(page.url());
+    redactor.rememberPage(after);
+    if (prior && (selection?.onlyEmpty || granular)) {
+      if (!after) throw new FillProtectionError('无法确认写入后的页面状态，停止填写');
+      const changes = observe(prior, after, input, module);
+      const unexpected = changes.find(change => {
+        if (!change.linkedChange) return false;
+        if (granular) return true;
+        if (change.lineNo === undefined) return hasValue(prior[change.field]);
+        const sheet = detailSchemas(module.schema).find(s => s.key === (change.detail ?? 'items'))!;
+        return hasValue(pageDetailRows(prior, sheet)?.find(row => row.line_no === change.lineNo)?.[change.field]);
+      });
+      if (unexpected) {
+        progress('page.comparison', changes);
+        const location = unexpected.lineNo === undefined ? 'data' : `${unexpected.detail ?? 'items'}[${unexpected.lineNo}]`;
+        throw new FillProtectionError(`${location}.${unexpected.field} 出现意外联动，已停止填写，请核对原页`);
+      }
+      if (granular) selectFill(data, module, selection ?? {}, after);
+    }
+  }
   const comparison = before && after ? observe(before, after, effective, module, planned?.protectedFields) : undefined;
   if (comparison) progress('page.comparison', comparison);
   if (mode === 'seed') return;
