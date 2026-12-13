@@ -162,3 +162,14 @@ test('A15 附件同名异内容、替换和错行拒绝，上传后保存中断�
   await info.attach('binding', { contentType: 'application/json', body: JSON.stringify({ counts, pending: final.stage?.state }) });
   await final.dispose();
 });
+
+test('A15 空回执、缺失内容证明和非布尔可读标记不能确认附件归属', () => {
+  const expected = { target: 'record', sheet: 'lines', lineNo: 2, size: 5, sha256: 'f'.repeat(64) };
+  const actual = { ...expected, id: 'file', readable: true };
+  expect(checkBinding(expected, [actual])).toBe('PASS');
+  expect(checkBinding({ ...expected, id: '' }, [actual])).toBe('INCOMPLETE');
+  expect(checkBinding(expected, [{ ...actual, id: ' ' }])).toBe('INCOMPLETE');
+  expect(checkBinding(expected, [{ ...actual, readable: 'false' as unknown as boolean }])).toBe('INCOMPLETE');
+  expect(checkBinding({ ...expected, sha256: '' }, [{ ...actual, sha256: '' }])).toBe('INCOMPLETE');
+  expect(checkBinding(expected, [{ ...actual, sha256: '' }])).toBe('INCOMPLETE');
+});

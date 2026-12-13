@@ -65,3 +65,11 @@ test('A16 非契约来源与动态路径不能进入可分享的报告', () => {
   expect(() => verifyReadback([{ ...check, field: '/private/file' }])).toThrow('稳定字段键');
   expect(() => verifyReadback([{ ...check, source: 'private path' as 'persisted' }])).toThrow('枚举值');
 });
+
+test('A16 只有布尔真能公开计数，报告拒绝缺失的字段键', () => {
+  const input = { field: 'count', basis: 'aggregate', source: 'persisted', applicability: 'applicable',
+    expected: 93274, actual: 93274 } as const;
+  const report = verifyReadback([{ ...input, publicCount: 'false' as unknown as boolean }]);
+  expect(JSON.stringify(report) + verificationMarkdown(report)).not.toContain('93274');
+  expect(() => verifyReadback([{ ...input, field: undefined as unknown as string }])).toThrow('稳定字段键');
+});

@@ -18,7 +18,7 @@ export function verifyReadback(checks: readonly VerificationCheck[], observedAt 
   const aliases: unknown[] = [];
   function display(value: unknown, count?: boolean) {
     if (value === undefined) return '无证据';
-    if (count && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+    if (count === true && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
     const index = aliases.findIndex(entry => isDeepStrictEqual(entry, value));
     return '值' + (index === -1 ? aliases.push(value) : index + 1);
   }
@@ -28,7 +28,8 @@ export function verifyReadback(checks: readonly VerificationCheck[], observedAt 
         !['applicable', 'disabled', 'unsupported', 'initial', 'unknown'].includes(applicability)) {
       throw new Error('验收依据、来源和适用性必须是已声明的枚举值');
     }
-    if (!/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(field) || lineNo !== undefined && (!Number.isSafeInteger(lineNo) || lineNo <= 0)) {
+    if (typeof field !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(field) ||
+        lineNo !== undefined && (!Number.isSafeInteger(lineNo) || lineNo <= 0)) {
       throw new Error('核验报告仅接受稳定字段键和正整数行号');
     }
     let status: Verdict | 'SKIP';

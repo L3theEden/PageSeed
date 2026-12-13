@@ -38,10 +38,22 @@ export async function readMaterial(root: string, path: string, expected?: Materi
   }
 }
 
-export function checkBinding(expected: Omit<MaterialBinding, 'id' | 'readable'> & { id?: string },
-  observations: readonly MaterialBinding[]) {
+type ExpectedBinding = Omit<MaterialBinding, 'id' | 'readable'> & { id?: string };
+
+function hasBindingEvidence(binding: ExpectedBinding) {
+  return typeof binding?.target === 'string' && binding.target.trim() !== '' &&
+    typeof binding.sheet === 'string' && binding.sheet.trim() !== '' &&
+    Number.isSafeInteger(binding.lineNo) && binding.lineNo > 0 &&
+    Number.isSafeInteger(binding.size) && binding.size >= 0 &&
+    typeof binding.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(binding.sha256);
+}
+
+export function checkBinding(expected: ExpectedBinding, observations: readonly MaterialBinding[]) {
+  if (!hasBindingEvidence(expected) || expected.id !== undefined &&
+      (typeof expected.id !== 'string' || !expected.id.trim())) return 'INCOMPLETE';
   const unique = new Map<string, MaterialBinding>();
   for (const item of observations) {
+    if (typeof item?.id !== 'string' || !item.id.trim()) return 'INCOMPLETE';
     const previous = unique.get(item.id);
     if (previous && (previous.sha256 !== item.sha256 || previous.size !== item.size || previous.target !== item.target ||
         previous.sheet !== item.sheet || previous.lineNo !== item.lineNo || previous.readable !== item.readable)) return 'FAIL';
@@ -50,8 +62,8 @@ export function checkBinding(expected: Omit<MaterialBinding, 'id' | 'readable'> 
   const matches = [...unique.values()].filter(item => expected.id ? item.id === expected.id :
     item.target === expected.target && item.sheet === expected.sheet && item.lineNo === expected.lineNo);
   const [item] = matches;
-  if (!item?.id || !item.readable) return 'INCOMPLETE';
+  if (!item || !hasBindingEvidence(item)) return 'INCOMPLETE';
   if (matches.length !== 1 || item.target !== expected.target || item.sheet !== expected.sheet ||
       item.lineNo !== expected.lineNo || item.size !== expected.size || item.sha256 !== expected.sha256) return 'FAIL';
-  return 'PASS';
+  return item.readable === true ? 'PASS' : 'INCOMPLETE';
 }
