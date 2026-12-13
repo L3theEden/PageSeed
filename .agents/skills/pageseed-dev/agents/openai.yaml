@@ -1,0 +1,4 @@
+interface:
+  display_name: "PageSeed 引擎开发"
+  short_description: "定位公共能力与页面规则，验证造数恢复、敏感保护和兼容性"
+  default_prompt: "请用 $pageseed-dev 追踪提交结果未知时的处理路径，补齐防重发测试并运行相关检查。"

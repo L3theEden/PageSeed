@@ -1,0 +1,4 @@
+interface:
+  display_name: "PageSeed 页面接入"
+  short_description: "核实页面身份与联动，分级接入附着填写、只读采值和造数读回"
+  default_prompt: "请用 $pageseed-onboarding 帮我接入两个同路径的表单，先验证选路、补空保护和只读采值。"

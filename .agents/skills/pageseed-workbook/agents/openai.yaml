@@ -1,0 +1,4 @@
+interface:
+  display_name: "PageSeed 工作簿维护"
+  short_description: "核对 Excel 模板、附件和采值遗漏，逐条预览用例并安全续填"
+  default_prompt: "请用 $pageseed-workbook 检查这份工作簿的版本、明细行和采值遗漏，逐条离线预览。"
