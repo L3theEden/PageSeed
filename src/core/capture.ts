@@ -213,7 +213,7 @@ export async function capture(options: CaptureOptions) {
   async function assertIdentity() {
     if (module.readIdentity) {
       const current = await readPage(() => module.readIdentity!(attached.page).catch(() => ''), '无法核对当前对象。');
-      if (!current || identity !== undefined && identity !== current) throw new Error('无法确认同一记录和会话，停止采值。');
+      if (!current?.trim() || identity !== undefined && identity !== current) throw new Error('无法确认同一记录和会话，停止采值。');
       identity = current;
     }
   }

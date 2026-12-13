@@ -78,9 +78,13 @@ function codeVersion() {
   }
 }
 
-export function dataError(error: unknown, module: Pick<PageModule, 'schema'>) {
+export function dataError(error: unknown, module: Pick<PageModule, 'schema' | 'contextFields' | 'detailContextFields'>) {
   function format({ source, message }: WorkbookInputError) {
-    return isSensitiveWorkbookField(module.schema, source) ? new WorkbookInputError(source, sensitiveFieldIssue).message : message;
+    const keys = source.sheet === 'data' || source.override ? module.contextFields : module.detailContextFields?.[source.sheet];
+    const sensitive = isSensitiveWorkbookField(module.schema, source) || source.field && keys?.includes(source.field);
+    // A parser resolves even a relative --data path. Mask that component before scrubbing the whole diagnostic.
+    const detail = sensitive ? new WorkbookInputError(source, sensitiveFieldIssue).message : message;
+    return portableText(source.file ? detail.replaceAll(source.file, portableText(source.file)) : detail);
   }
   if (error instanceof WorkbookValidationError) {
     return [`工作簿发现 ${error.issues.length} 项问题，请修正后再运行`, ...error.issues.map(format)].join('\n');

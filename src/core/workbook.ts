@@ -569,7 +569,7 @@ export function isSensitiveWorkbookField(schema: WorkbookSchema, { sheet, field,
   if (!field) return false;
   const fields = sheet === 'data' || override ? schema.fields : detailSchemas(schema).find(detail => detail.sheet === sheet)?.fields;
   const definition = fields && Object.hasOwn(fields, field) ? fields[field] : undefined;
-  return definition !== undefined && fieldSpec(definition).sensitive === true;
+  return definition !== undefined && (fieldSpec(definition).sensitive === true || fieldSpec(definition).kind === 'file');
 }
 
 export const sensitiveFieldIssue = '敏感字段校验未通过，请按工作簿说明核查。';

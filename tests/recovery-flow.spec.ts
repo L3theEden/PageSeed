@@ -73,10 +73,20 @@ for (const fault of ['none', 'lost', 'closed', 'timeout', 'gateway', 'redirect',
     const adapter = recoverableProfile(directory);
     const attempt = (dryRun = false) => run({
       mode: 'seed', system: 'demo', environmentName: 'local', environment: { baseUrl, timeZone: 'UTC', manualLogin: false, role: 'local' },
-      dataFile, caseId: 'PROFILE_001', module: { ...adapter, async seed(page, input, progress) {
-        state.afterCommit = () => page.close();
-        return adapter.seed!(page, input, progress);
-      } }, dryRun, json: true,
+      dataFile, caseId: 'PROFILE_001', module: {
+        ...adapter,
+        async open(page, environment) {
+          await page.exposeFunction('countEdit', () => state.counts.edit++);
+          await page.addInitScript(() => document.addEventListener('input', () => {
+            (window as unknown as { countEdit(): void }).countEdit();
+          }));
+          await adapter.open(page, environment);
+        },
+        async seed(page, input, progress) {
+          state.afterCommit = () => page.close();
+          return adapter.seed!(page, input, progress);
+        },
+      }, dryRun, json: true,
       overrides: ['display_name=Private-{{run.id}}-{{today}}'],
       onReport: report => reports.push(report),
     });
@@ -86,7 +96,13 @@ for (const fault of ['none', 'lost', 'closed', 'timeout', 'gateway', 'redirect',
       await expect(readdir(directory)).rejects.toMatchObject({ code: 'ENOENT' });
       state.fault = fault;
       const first = await attempt();
+      const originalEdits = state.counts.edit;
+      expect(originalEdits).toBeGreaterThan(0);
       expect(state.counts.submit).toBe(1);
+      const [key] = await readdir(directory);
+      const initial = (await readdir(join(directory, key!))).sort();
+      expect(initial).toContain('0-intent');
+      expect(initial.includes('0-complete')).toBe(fault === 'none');
       expect(first.exitCode).toBe(fault === 'none' ? 0 : fault === 'difference' ? 1 : 2);
       if (fault === 'difference' || fault === 'none') {
         expect(first.outcome).toMatchObject({ status: 'created', verified: fault === 'none', businessId: state.id });
@@ -115,12 +131,14 @@ for (const fault of ['none', 'lost', 'closed', 'timeout', 'gateway', 'redirect',
       expect(state.counts.submit).toBe(1);
       expect(reports.at(-1)?.steps.map(step => step.step)).not.toContain('page.fill');
       expect(JSON.stringify(reports)).not.toMatch(/Private-|SyntheticMismatch/);
-      const [key] = await readdir(directory);
-      const states = await readdir(join(directory, key!));
+      expect(state.counts.edit).toBe(originalEdits);
+      const states = (await readdir(join(directory, key!))).sort();
       expect(states).toContain('0-intent');
       expect(states.includes('0-complete')).toBe(resumed.exitCode === 0);
       await info.attach('recovery', { contentType: 'application/json',
-        body: JSON.stringify({ fault, counts: state.counts, states, results: reports.map(report => report.status) }) });
+        body: JSON.stringify({ fault, counts: state.counts, initial, states,
+          results: reports.map(report => ({ status: report.status,
+            verified: report.outcome?.status === 'created' ? report.outcome.verified : undefined })) }) });
     } finally {
       await stop();
     }

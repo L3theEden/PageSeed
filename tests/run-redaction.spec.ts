@@ -158,3 +158,23 @@ test('定位值只供核对，预览、恢复、错误和工作簿路径不泄�
   expect(recovery.guidance.join('')).toContain('占位符');
   expect(JSON.stringify([reports, recovery])).not.toMatch(/PrivateReference|SecretItem|private-fixture|private-config/);
 });
+
+test('A06 相对或绝对路径预检错误均保留工作表、行号和字段，不暴露本机目录', async ({}, info) => {
+  const cwd = info.outputPath('workspace');
+  await mkdir(cwd, { recursive: true });
+  const name = 'sample.xlsx';
+  const settings = { demo: { local: { baseUrl: 'http://127.0.0.1:1', timeZone: 'UTC' } } };
+  await writeFile(join(cwd, 'config.json'), JSON.stringify(settings));
+  await writeFile(join(cwd, name), await readFile(profileBook));
+  for (const file of [name, join(cwd, name)]) {
+    const result = await cli(cwd, 'seed', '--system', 'demo', '--env', 'local', '--module', 'profile',
+      '--case', 'PROFILE_LITERAL', '--config', 'config.json', '--data', file, '--dry-run', '--json');
+    expect(result.code).toBe(1);
+    for (const message of [result.stderr, JSON.parse(result.stdout).runs[0].error]) {
+      expect(message).toContain('data / 第 4 行 / employee_code');
+      expect(message).toContain('造数需要该字段');
+      expect(message).not.toContain(cwd);
+      expect(message.match(/第 4 行/g)).toHaveLength(5);
+    }
+  }
+});
