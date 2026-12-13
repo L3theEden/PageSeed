@@ -79,7 +79,7 @@ test('macOS 终端保存登录态，后续 Fill 无需登录并用同一标签�
     baseUrl: demo.baseUrl, timeZone: 'Asia/Shanghai', loginUrl: '/login', loginCheckUrl: '/profile/new',
     loginDetection: { urlPrefix: '/login' },
   } } }));
-  const flags = ['--env', 'auth', '--config', config];
+  const flags = ['--system', 'demo', '--env', 'auth', '--config', config];
   let signing: Awaited<ReturnType<typeof terminal>> | undefined;
   let filling: Awaited<ReturnType<typeof terminal>> | undefined;
   try {

@@ -33,7 +33,7 @@ test('敏感值仅进入页面和业务记录，预览、运行记录和分享�
   const config = join(cwd, 'config.json');
   await writeFile(config, JSON.stringify({ demo: { local: { baseUrl: baseURL, timeZone: 'Asia/Shanghai' } } }));
   const marker = `合成隐私样例 ${randomUUID()} / &`;
-  const args = ['--module', 'order', '--case', 'ORDER_001', '--config', config, '--data', orderBook, '--set', `instructions=${marker}`];
+  const args = ['--system', 'demo', '--module', 'order', '--case', 'ORDER_001', '--config', config, '--data', orderBook, '--set', `instructions=${marker}`];
   const preview = await cli(cwd, 'validate', ...args);
   expect(preview.code, preview.stderr).toBe(0);
   expect(preview.stdout).toContain('[已脱敏]');

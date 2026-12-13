@@ -151,12 +151,12 @@ test('标准 CLI 命令将原模板数据迁移到新工作簿再通过校验', 
   const upgraded = resolve(cwd, 'new.xlsx');
   const sampleBytes = await readFile(profile);
   await writeFile(old, sampleBytes);
-  const result = await cliIn('template', 'upgrade', '--module', 'profile', '--from', 'old.xlsx', '--out', 'new.xlsx');
+  const result = await cliIn('template', 'upgrade', '--system', 'demo', '--module', 'profile', '--from', 'old.xlsx', '--out', 'new.xlsx');
   expect(JSON.parse(result.stdout)).toMatchObject({ file: upgraded, previousVersion: 1, version: 1 });
   expect((await readFile(old)).equals(sampleBytes)).toBe(true);
-  const check = await cliIn('template', 'check', '--module', 'profile', '--data', 'new.xlsx');
+  const check = await cliIn('template', 'check', '--system', 'demo', '--module', 'profile', '--data', 'new.xlsx');
   expect(JSON.parse(check.stdout)).toMatchObject({ compatible: true });
-  const validated = await cliIn('validate', '--config', config, '--module', 'profile', '--data', 'new.xlsx',
+  const validated = await cliIn('validate', '--system', 'demo', '--config', config, '--module', 'profile', '--data', 'new.xlsx',
     '--case', 'PROFILE_002', '--json');
   expect(JSON.parse(validated.stdout)).toMatchObject({
     exitCode: 0, runs: [{ status: 'valid', data: { values: { employee_code: '000528' } } }],

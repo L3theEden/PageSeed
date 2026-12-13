@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { cp, mkdir, readdir, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import ExcelJS from 'exceljs';
+import { temporaryProject } from './support/project.ts';
 import { scaffold } from '../src/core/scaffold.ts';
 
 const exec = promisify(execFile);
@@ -15,22 +16,15 @@ export const scaffoldedModules: readonly (readonly [string, PageModule])[] = [
 ];
 `;
 
-async function temporaryProject(root: string) {
-  await mkdir(join(root, 'config'), { recursive: true });
-  await Promise.all([
-    cp('src', join(root, 'src'), { recursive: true }),
-    cp('package.json', join(root, 'package.json')),
-    cp('tsconfig.json', join(root, 'tsconfig.json')),
-    symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir'),
-    writeFile(join(root, 'config/environments.json'), '{}\n'),
-  ]);
-  return (...args: string[]) => exec(process.execPath, ['src/cli.ts', ...args], { cwd: root, timeout: 10_000 });
-}
-
 test('脚手架在独立项目中生成可接入的骨架，验证从模板到已有标签页原位填写', async ({ playwright, baseURL }, info) => {
   const root = info.outputPath('temporary-project');
   const cli = await temporaryProject(root);
   const started = performance.now();
+  const config = join(root, 'config.json');
+  const pilot = { baseUrl: baseURL, timeZone: 'Asia/Shanghai' };
+  await writeFile(config, JSON.stringify({ demo: { local: pilot } }));
+  await cp('data/demo/profile.xlsx', join(root, 'data/demo/profile.xlsx'));
+  expect((await cli('cases', '--config', config, '--module', 'profile')).stdout).toContain('PROFILE_001');
 
   const system = JSON.parse((await cli('scaffold', 'system', 'pilot')).stdout.trim());
   expect(system.files).toEqual(['src/systems/pilot/AGENTS.md', 'src/systems/pilot/README.md']);
@@ -57,17 +51,19 @@ test('脚手架在独立项目中生成可接入的骨架，验证从模板到�
   await writeFile(app, moduleForRoute('/profile/new'));
   const registry = await readFile(join(root, 'src/systems/scaffolded-registry.ts'), 'utf8');
   expect(registry).toContain("from './pilot/modules/employee-form/page.ts'");
-  const config = join(root, 'config.json');
-  const pilot = { baseUrl: baseURL, timeZone: 'Asia/Shanghai' };
   await writeFile(config, JSON.stringify({
     pilot: { local: pilot },
     demo: { local: { baseUrl: 'http://demo.example.invalid', timeZone: 'Asia/Shanghai' } },
   }));
-  await cp('data/demo/profile.xlsx', join(root, 'data/demo/profile.xlsx'));
   await expect(cli('cases', '--config', config, '--module', 'employee-form'))
     .rejects.toMatchObject({ stderr: expect.stringMatching(/--system.*demo、pilot/) });
   expect((await cli('cases', '--config', config, '--system', 'demo', '--module', 'profile')).stdout).toContain('PROFILE_001');
   const defaults = join(root, 'default-environment.json');
+  await writeFile(defaults, JSON.stringify({ _defaults: { defaultSystem: 'absent' }, demo: { local: pilot } }));
+  await expect(cli('fill', '--config', defaults, '--module', 'profile', '--case', 'PROFILE_001'))
+    .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('未注册的系统 absent') });
+  expect((await cli('cases', '--system', 'demo', '--config', defaults, '--module', 'profile')).stdout).toContain('PROFILE_001');
+  await expect(stat(join(root, 'output/runs'))).rejects.toMatchObject({ code: 'ENOENT' });
   await writeFile(defaults, JSON.stringify({
     _defaults: { defaultSystem: 'pilot', defaultEnv: 'uat' }, pilot: { uat: pilot },
   }));
@@ -314,4 +310,24 @@ test('场景晚期写入可回滚，模块与场景共享注册锁并保留并�
   expect(merged.indexOf('scenarios/a-flow.ts')).toBeLessThan(merged.indexOf('scenarios/z-flow.ts'));
   expect((await readdir(tests)).sort()).toEqual(['pilot-intake.spec.ts', 'pilot-scenario-a-flow.spec.ts', 'pilot-scenario-z-flow.spec.ts']);
   expect((await readdir(join(root, 'src/systems'))).sort()).toEqual(['pilot', 'scaffolded-registry.ts']);
+});
+
+test('A01 无默认表的旧模块允许显式 --data，多系统无默认项时不导航', async ({}, info) => {
+  const root = info.outputPath('legacy-data');
+  const cli = await temporaryProject(root);
+  await cli('scaffold', 'system', 'pilot');
+  await cli('scaffold', 'module', 'pilot', 'manual');
+  const settings = join(root, 'config/environments.json');
+  const local = { baseUrl: 'http://127.0.0.1:1', timeZone: 'UTC' };
+  await writeFile(settings, JSON.stringify({ pilot: { local }, demo: { local } }));
+  const [system] = JSON.parse((await cli('list', '--system', 'pilot', '--json')).stdout);
+  const [{ dataFile }] = system.modules;
+  expect(dataFile).toBe('data/pilot/manual.xlsx');
+  const file = join(root, 'src/systems/pilot/modules/manual/page.ts');
+  await writeFile(file, (await readFile(file, 'utf8')).replace(`dataFile: '${dataFile}',`, ''));
+  const args = ['--module', 'manual', '--case', 'EXAMPLE_001'];
+  await expect(cli('fill', ...args, '--data', dataFile)).rejects.toMatchObject({ stderr: expect.stringContaining('--system') });
+  await expect(cli('fill', ...args, '--system', 'pilot')).rejects.toMatchObject({ stderr: expect.stringContaining('--data') });
+  expect((await cli('fill', ...args, '--system', 'pilot', '--data', dataFile, '--dry-run')).stdout).toContain('EXAMPLE_001');
+  await expect(stat(join(root, 'output/runs'))).rejects.toMatchObject({ code: 'ENOENT' });
 });

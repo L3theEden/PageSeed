@@ -229,7 +229,7 @@ test.describe('采集现有浏览器表单', () => {
       } } }));
       const invoke = (...args: string[]) => run(process.execPath, [cli, ...args], { cwd, timeout: 12000 });
       await invoke('capture', '--config', config, '--url', url, '--case', 'CLI_CAPTURE', '--case-name', '手工录入', '--out', out);
-      const loaded = await invoke('validate', '--config', config, '--module', 'profile', '--data', out, '--case', 'CLI_CAPTURE', '--json');
+      const loaded = await invoke('validate', '--system', 'demo', '--config', config, '--module', 'profile', '--data', out, '--case', 'CLI_CAPTURE', '--json');
       expect(JSON.parse(loaded.stdout.trim())).toMatchObject({ exitCode: 0 });
       await invoke('fill', '--config', config, '--url', url, '--data', out, '--case', 'CLI_CAPTURE', '--set', 'note=临时覆盖');
       await expect(page.getByTestId('note')).toHaveValue('临时覆盖');

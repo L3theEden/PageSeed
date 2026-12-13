@@ -9,7 +9,7 @@ test('CLI 跨模块造数复用实际服务端 ID，批量按顺序单独入账'
   const config = info.outputPath('settings.json');
   await writeFile(config, JSON.stringify({ demo: { local: { baseUrl: baseURL, timeZone: 'Asia/Shanghai' } } }));
   const cli = (...params: string[]) => command(process.execPath, ['src/cli.ts', ...params], { timeout: 16_000 });
-  const seeded = await cli('seed', '--scenario', 'profile-delivery', '--config', config);
+  const seeded = await cli('seed', '--system', 'demo', '--scenario', 'profile-delivery', '--config', config);
   const readIds = (value: string) => [...value.matchAll(/已读回创建记录 ([\w-]+)/g)].map(match => match[1]!);
   const [profileId, deliveryId] = readIds(seeded.stdout);
   expect(profileId).toMatch(/^P-\d+$/);
@@ -18,7 +18,7 @@ test('CLI 跨模块造数复用实际服务端 ID，批量按顺序单独入账'
   expect(delivery.ok()).toBe(true);
   expect(await delivery.json()).toMatchObject({ profile_id: profileId, status: 'SCHEDULED' });
 
-  const batch = await cli('seed', '--module', 'order', '--all', '--config', config);
+  const batch = await cli('seed', '--system', 'demo', '--module', 'order', '--all', '--config', config);
   const businessIds = readIds(batch.stdout);
   expect(businessIds).toHaveLength(2);
   expect(new Set(businessIds).size).toBe(2);

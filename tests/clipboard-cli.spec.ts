@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { temporaryProject } from './support/project.ts';
 import { expect, test } from '@playwright/test';
 
 const execute = promisify(execFile);
@@ -12,8 +13,8 @@ test('全局命令在仓库外读取剪贴板网址，并且只在读回成功�
   const project = info.outputPath('linked-project');
   const cwd = info.outputPath('outside-project');
   for (const path of [project, cwd]) await mkdir(path, { recursive: true });
-  await Promise.all(['src', 'config', 'data', 'package.json'].map(path => cp(resolve(path), `${project}/${path}`, { recursive: true })));
-  await symlink(resolve('node_modules'), `${project}/node_modules`);
+  await temporaryProject(project);
+  for (const path of ['config/environments.json', 'data/demo/profile.xlsx']) await cp(resolve(path), `${project}/${path}`);
   const bin = `${cwd}/pageseed`;
   await symlink(`${project}/src/cli.ts`, bin);
 
@@ -61,10 +62,10 @@ syncBuiltinESMExports();
     expect(JSON.parse(attachment.stdout).runs[0]).toMatchObject({ module: 'profile', status: 'filled' });
     await expect(page.getByTestId('employee_code')).toHaveValue('000528');
     await expect(page.getByTestId('note')).toHaveValue('保留手填备注');
-    await expect(run('seed', '--module', 'profile', '--case', 'PROFILE_INVALID', '--copy-id')).rejects.toMatchObject({ code: 1 });
+    await expect(run('seed', '--system', 'demo', '--module', 'profile', '--case', 'PROFILE_INVALID', '--copy-id')).rejects.toMatchObject({ code: 1 });
     expect((await readFile(clipboardLog, 'utf8')).trim()).toBe('{"action":"read"}');
 
-    const seed = await run('seed', '--module', 'profile', '--case', 'PROFILE_001', '--copy-id', '--json');
+    const seed = await run('seed', '--system', 'demo', '--module', 'profile', '--case', 'PROFILE_001', '--copy-id', '--json');
     const outcome = JSON.parse(seed.stdout).runs[0].outcome;
     expect(outcome).toMatchObject({ status: 'created' });
     const created = await request.get(`/api/profiles/${outcome.businessId}`);
