@@ -1,0 +1,421 @@
+{
+  "tests": {
+    "baseline": {
+      "passed": 118,
+      "skipped": 0,
+      "failed": 0,
+      "flaky": 0,
+      "workers": 1,
+      "retries": 0
+    },
+    "release": {
+      "passed": 160,
+      "skipped": 0,
+      "failed": 0,
+      "flaky": 0,
+      "workers": 1,
+      "retries": 0
+    },
+    "retained": 118,
+    "pages": {
+      "passed": 23,
+      "skipped": 0,
+      "failed": 0,
+      "flaky": 0,
+      "workers": 1,
+      "retries": 0
+    },
+    "flow": {
+      "passed": 21,
+      "skipped": 0,
+      "failed": 0,
+      "flaky": 0,
+      "workers": 1,
+      "retries": 0
+    }
+  },
+  "offline": [
+    {
+      "module": "profile",
+      "templateVersion": 1,
+      "templateCheck": true,
+      "cases": 5,
+      "validate": 5,
+      "fillPreview": 5,
+      "seedPreview": 3,
+      "drafts": [
+        "PROFILE_LITERAL",
+        "PROFILE_LITERAL_SLASH"
+      ]
+    },
+    {
+      "module": "delivery",
+      "templateVersion": 1,
+      "templateCheck": true,
+      "cases": 3,
+      "validate": 3,
+      "fillPreview": 3,
+      "seedPreview": 2,
+      "drafts": [
+        "DELIVERY_COUNTRY_ONLY"
+      ]
+    },
+    {
+      "module": "order",
+      "templateVersion": 1,
+      "templateCheck": true,
+      "cases": 2,
+      "validate": 2,
+      "fillPreview": 2,
+      "seedPreview": 2,
+      "drafts": []
+    },
+    {
+      "module": "filing-create",
+      "templateVersion": 1,
+      "templateCheck": true,
+      "cases": 1,
+      "validate": 1,
+      "fillPreview": 1,
+      "seedPreview": 1,
+      "drafts": []
+    },
+    {
+      "module": "filing-admin",
+      "templateVersion": 1,
+      "templateCheck": true,
+      "cases": 4,
+      "validate": 4,
+      "fillPreview": 4,
+      "seedPreview": 4,
+      "drafts": []
+    },
+    {
+      "module": "filing-section-a",
+      "templateVersion": 1,
+      "templateCheck": true,
+      "cases": 1,
+      "validate": 1,
+      "fillPreview": 1,
+      "seedPreview": 1,
+      "drafts": []
+    },
+    {
+      "module": "filing-section-b",
+      "templateVersion": 1,
+      "templateCheck": true,
+      "cases": 1,
+      "validate": 1,
+      "fillPreview": 1,
+      "seedPreview": 1,
+      "drafts": []
+    }
+  ],
+  "capture": {
+    "counts": {
+      "navigation": 0,
+      "edit": 0,
+      "upload": 0,
+      "save": 0,
+      "submit": 0,
+      "query": 3
+    },
+    "omitted": [
+      "data.contact",
+      "items[2].note",
+      "members[5].attachment"
+    ]
+  },
+  "beforeOpen": {
+    "counts": {
+      "navigation": 0,
+      "edit": 0,
+      "upload": 0,
+      "save": 0,
+      "submit": 0,
+      "query": 5
+    },
+    "disposed": 5
+  },
+  "binding": {
+    "counts": {
+      "navigation": 0,
+      "edit": 0,
+      "upload": 1,
+      "save": 1,
+      "submit": 0,
+      "query": 2
+    },
+    "pending": "intent"
+  },
+  "scaffold": {
+    "modules": 2,
+    "lineNos": [
+      2,
+      7
+    ],
+    "navigations": 0,
+    "nonGetRequests": 0
+  },
+  "recovery": [
+    {
+      "fault": "none",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 5
+      },
+      "initial": [
+        "0-complete",
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "states": [
+        "0-complete",
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "created",
+          "verified": true
+        },
+        {
+          "status": "created",
+          "verified": true
+        }
+      ]
+    },
+    {
+      "fault": "lost",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 7
+      },
+      "initial": [
+        "0-intent",
+        "input"
+      ],
+      "states": [
+        "0-complete",
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "created",
+          "verified": true
+        }
+      ]
+    },
+    {
+      "fault": "closed",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 3
+      },
+      "initial": [
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "states": [
+        "0-complete",
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "created",
+          "verified": true
+        }
+      ]
+    },
+    {
+      "fault": "timeout",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 3
+      },
+      "initial": [
+        "0-intent",
+        "input"
+      ],
+      "states": [
+        "0-complete",
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "created",
+          "verified": true
+        }
+      ]
+    },
+    {
+      "fault": "gateway",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 2
+      },
+      "initial": [
+        "0-intent",
+        "input"
+      ],
+      "states": [
+        "0-intent",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "unknown"
+        }
+      ]
+    },
+    {
+      "fault": "redirect",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 2
+      },
+      "initial": [
+        "0-intent",
+        "input"
+      ],
+      "states": [
+        "0-intent",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "unknown"
+        }
+      ]
+    },
+    {
+      "fault": "wrong-id",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 3
+      },
+      "initial": [
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "states": [
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "unknown"
+        },
+        {
+          "status": "unknown"
+        }
+      ]
+    },
+    {
+      "fault": "difference",
+      "counts": {
+        "navigation": 1,
+        "edit": 7,
+        "submit": 1,
+        "query": 5
+      },
+      "initial": [
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "states": [
+        "0-complete",
+        "0-intent",
+        "0-receipt",
+        "input"
+      ],
+      "results": [
+        {
+          "status": "planned"
+        },
+        {
+          "status": "created",
+          "verified": false
+        },
+        {
+          "status": "created",
+          "verified": true
+        }
+      ]
+    }
+  ]
+}

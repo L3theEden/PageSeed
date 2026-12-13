@@ -1,5 +1,7 @@
 # PageSeed 下一阶段开发设计方案（Wave 6：场景台账、Hash 路由、L0 公共出口与脚手架升级）
 
+> 本页保留 Wave 6 的原始基线和规划。后续能力、迁移方式及验证范围见 [v1.3.0 验收记录](archive/v1.3.0/acceptance.md)。
+
 日期：2026-12-11  
 代码基线：Wave 4–5 本地交付完成（`npm run check` 退出码 `0`，`npm test` **106/106** 通过；历史归档见 [Wave 1–3](archive/next-phase-wave1-3.md) 与 [Wave 4–5](archive/next-phase-wave4-5.md)）  
 运行基线：Node 24+，纯 CLI + TypeScript + Playwright，单 worker、零重试  

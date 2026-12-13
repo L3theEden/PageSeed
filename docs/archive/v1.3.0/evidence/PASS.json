@@ -1,0 +1,43 @@
+{
+  "status": "PASS",
+  "observedAt": "2026-12-13T17:57:49.737Z",
+  "summary": {
+    "passed": 2,
+    "failed": 0,
+    "incomplete": 0,
+    "skipped": 1
+  },
+  "rows": [
+    {
+      "field": "count",
+      "basis": "aggregate",
+      "source": "persisted",
+      "applicability": "applicable",
+      "expected": 2,
+      "actual": 2,
+      "status": "PASS",
+      "reason": "与独立预期一致"
+    },
+    {
+      "field": "total",
+      "basis": "aggregate",
+      "source": "persisted",
+      "applicability": "applicable",
+      "expected": 5,
+      "actual": 5,
+      "status": "PASS",
+      "reason": "与独立预期一致"
+    },
+    {
+      "field": "items.quantity",
+      "lineNo": 3,
+      "basis": "aggregate",
+      "source": "persisted",
+      "applicability": "disabled",
+      "expected": "无证据",
+      "actual": "无证据",
+      "status": "SKIP",
+      "reason": "当前阶段或规则不适用"
+    }
+  ]
+}

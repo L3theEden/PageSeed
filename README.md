@@ -7,7 +7,14 @@
 > 面向企业内部 Web 系统的**纯 CLI 确定性填表、反向采值、造数与轻量 E2E 回归工具**。  
 > 以 **Microsoft Excel（`.xlsx`）** 为单一业务数据源，以 **TypeScript + Playwright** 封装确定性页面模块，日常执行**不依赖实时大模型**。
 
-已验证 macOS arm64、Node 26 与本机 Chrome，运行基线为 macOS 与 Node 24+。
+运行基线为 macOS 与 Node 24+。v1.3.0 在 macOS arm64、Node 26 和本地 Chromium 靶场回归。查看[模块能力矩阵](docs/archive/v1.3.0/module-matrix.md)和[验收记录与升级说明](docs/archive/v1.3.0/acceptance.md)。
+
+## v1.3.0 使用要点
+
+- 同路径子表可由模块通过 `urlQuery` 区分。附着后会复核目标，含私有参数的网址请在确认原表单后用 `--url-clip`。
+- `capture` 只读已打开的表单，返回敏感遗漏数量及位置。若页面需要编辑锁，应停止采值。
+- `--only-empty` 根据实际读回和模块声明保护已有输入，包括复合行标识、多级联动与明细附件。只剩明细时按表和业务行号核对。
+- 需要恢复与独立验收的模块可接入 `prepareSeed` 和本机检查点。已创建但 `verified: false` 仍保留业务编号，退出 1 并停止交接。默认样板仅填写，内置模块保留原有创建读回契约。
 
 ## 产品定位与系统化分级
 
@@ -34,7 +41,7 @@ npm link   # 可选：全局安装 pageseed 命令（后文也可用 npm run ps 
 
 ### 1. 复用已登录浏览器（附着原位填写，高频推荐）
 
-先启动支持调试的隔离 Chrome（或普通/无痕窗口）并登录内部系统，打开目标表单后贴入网址即可原位补填。PageSeed 会依据 `urlPatterns` 自动识别系统、环境与模块，执行 `allowedOrigins` / `blockedOrigins` 域防呆检查，完成后保留原窗口交由人工核对提交。
+先启动支持调试的隔离 Chrome（或普通/无痕窗口）并登录内部系统，打开目标表单后贴入网址即可原位补填。PageSeed 会依据 `urlPatterns` 和可选的 `urlQuery` 自动识别系统、环境与模块，执行 `allowedOrigins` / `blockedOrigins` 域防呆检查，完成后保留原窗口交由人工核对提交。
 
 ```bash
 pageseed browser open --port 9222                 # 加 --incognito 启动无痕窗口
@@ -44,7 +51,7 @@ pageseed last --case <另一case_id>                # 复用上次非敏感路�
 ```
 
 - 通过 Dock 正常打开的默认 Chrome 用户目录受 Chrome 调试限制，请使用 `browser open` 或专用调试实例。[Chrome 调试说明](https://developer.chrome.com/blog/remote-debugging-port)
-- 附着填写支持 `--only` / `--skip` 局部重填；失败后会汇总已验证、出错与未填字段并给出 `--only` 续填命令。
+- 附着填写支持 `--only` / `--skip` 局部重填。失败后汇总已验证、出错与未填字段。仅有剩余可写主字段时才建议 `--only` 续填。
 
 ### 2. Excel 工作簿维护与页面反向采值
 
@@ -60,7 +67,7 @@ pageseed capture --url <已手填表单网址> --case <新case_id> --out output/
 
 ### 3. 确定性造数与台账排查
 
-Seed 通过页面提交并按业务 ID 真实读回，退出码 `0` 表示读回确认、`1` 表示输入或业务拒绝、`2` 表示结果待确认（批量遇待确认即停，单 worker 零重试）：
+通过 `list --json` 确认模块的 `seed` 能力。单条实际执行返回 `0` 表示已读回创建记录且没有验收失败，`1` 包含输入错误、运行失败、明确拒绝或创建后验收未通过，`2` 表示结果待确认。遇未决或验收失败立即停止批量，先核查原记录和检查点。
 
 ```bash
 pageseed seed --module <模块> --case <case_id> --copy-id
@@ -83,11 +90,12 @@ pageseed export-bundle <run_id>
 npm run demo
 
 # 终端 2：自检、查看样例与托管/附着填写
-npm run ps -- doctor
-npm run ps -- list
-npm run ps -- cases --module profile
-npm run ps -- fill --module profile --case PROFILE_001
-npm run ps -- seed --scenario filing-flow --param sections=a --json
+npm run ps -- doctor --system demo --env local
+npm run ps -- list --system demo --json
+npm run ps -- cases --system demo --env local --module profile --json
+npm run ps -- fill --system demo --env local --module profile --case PROFILE_001 --only allowance,active --dry-run --json
+npm run ps -- fill --system demo --env local --module profile --case PROFILE_001
+npm run ps -- seed --system demo --env local --scenario filing-flow --param sections=a --json
 ```
 
 托管 Fill 完成后保留窗口，可在终端输入下一条 `case_id` 同窗复用登录态继续填写，按 Enter 或关闭页面结束。
@@ -115,7 +123,7 @@ pageseed scaffold scenario <系统> <场景>
 - **开发与 Agent 接入**：[内部系统接入与 Agent 极速适配指南](docs/internal-adapter.md)（环境配置、`ps scaffold`、Level 1→3 适配与提效工程抓手）
 - **开发计划与设计**：[下一阶段开发设计方案（Wave 6）](docs/next-phase-plan.md)
 - **开发规范与项目 Skills**：[AGENTS.md](AGENTS.md) · `.agents/skills/`（`pageseed-onboarding` / `pageseed-workbook` / `pageseed-dev`）
-- **历史研发与验收归档**：[docs/archive/](docs/archive/)（包含早期路线图、v0.1 / v1.0 / v1.1 与 Wave 1–5 本地验收记录）
+- **历史研发与验收归档**：[docs/archive/](docs/archive/) · [v1.3.0 需求到测试对照](docs/archive/v1.3.0/acceptance.md)
 
 ```bash
 npm run check   # TypeScript 类型检查

@@ -23,10 +23,10 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
 
 | 支柱 | 解决的问题 | 关键机制 |
 | --- | --- | --- |
-| **强契约 Excel 数据层** | 表格随手粘贴出错、前导零丢失、条件题漏填与多子表难维护 | `WorkbookSchema` 强类型推导、`defineWorkbookSchema` + `validateCase` 条件校验、全表中文多错误汇总、`enum` 别名与下拉、`items` 与多具名 `details` 明细、`{{run.id}}`/`{{today±Nd}}` 占位符、`__CLEAR__` 清空、零宽字符/NBSP 检测、`capture` 反向采值与 `template upgrade` 无损迁移 |
-| **附着优先与安全防呆** | SSO/MFA 登录难自动化、误操作生产环境、冲掉手填数据 | 附着已登录/无痕浏览器、按 `--url`（支持 History 与 `#/` Hash 路由）自动反推系统/环境/模块、`allowedOrigins` + `blockedOrigins`（黑名单优先）、`--only-empty` 主表与明细覆盖保护、`--only`/`--skip` 局部续填、`fill --scenario` 严格 R1 禁提交护栏 |
+| **强契约 Excel 数据层** | 表格随手粘贴出错、前导零丢失、条件题漏填与多子表难维护 | `WorkbookSchema` 强类型推导、`defineWorkbookSchema` + `validateCase` 条件校验、全表中文多错误汇总、`enum` 别名与下拉、`items` 与多具名 `details` 明细、`{{run.id}}`/`{{today±Nd}}` 占位符、`__CLEAR__` 清空、零宽字符/NBSP 检测、`capture` 反向采值与 `template upgrade` 按键迁移并保留原件 |
+| **附着优先与安全防呆** | SSO/MFA 登录难自动化、误操作生产环境、冲掉手填数据 | 附着已登录/无痕浏览器、按 `--url`（支持 History、`#/` Hash 路由及 `urlQuery`）自动反推系统/环境/模块、`allowedOrigins` + `blockedOrigins`（黑名单优先）、`--only-empty` 主表、复合行标识与多级联动保护、`--only`/`--skip` 局部续填、`fill --scenario` 严格 R1 禁提交护栏 |
 | **薄核心 + 显式注册模块** | 业务逻辑与底层引擎耦合、页面改动波及全局 | `src/core/`（经 `src/core/index.ts` 稳定公共入口暴露）沉淀系统无关的通用原语（含 Portal 下拉、级联、单选/复选组、文件上传、富文本、日历面板、同源 iframe 控件、路由解析及 `probe --diff` 探针）；页面模块与场景经 `ps scaffold` 生成并显式注册 |
-| **多步造数三态对账与脱敏** | 网络超时导致重复下单、多角色流程串号、敏感业务数据泄露 | `SeedOutcome` 区分 `created` / `rejected` / `unknown`（退出码 `0/1/2`），单 worker 零重试、未知先查且场景自动熔断；`Scenario` 支持 `params` 透传、同角色会话复用与跨角色 `env` 隔离；`ps runs --scenario` / `--scenario-run` 按步骤串联回查；字段级 `sensitive` 驱动单步与跨步骤全链路脱敏及诊断包导出 |
+| **多步造数三态对账与脱敏** | 网络超时导致重复下单、多角色流程串号、敏感业务数据泄露 | `SeedOutcome` 区分 `created` / `rejected` / `unknown`，可选 `verified` 单独记录验收。单 worker 零重试，结果未知或验收失败时停止交接。`Scenario` 支持 `params` 透传、同角色会话复用与跨角色 `env` 隔离。`ps runs --scenario` / `--scenario-run` 按步骤串联回查。字段级 `sensitive` 驱动单步与跨步骤全链路脱敏及诊断包导出 |
 
 ---
 
@@ -57,11 +57,19 @@ PageSeed 在控制面**保持纯 CLI**，不自建终端 TUI 菜单、本地桌�
 
 | 级别 | 对应命令 | 副作用与护栏要求 |
 | --- | --- | --- |
-| **R0 · 离线 / 只读检查** | `list`、`cases`、`doctor`、`env init`、`probe`、`template init/check/upgrade`、`validate`、`fill/seed --dry-run`、`runs`、`inspect` | 不向目标系统写数据。探针只读已打开表单的控件结构，模板升级写入新工作簿。 |
-| **R1 · 页面操作不提交** | `fill`、`capture`、`browser open` | 受 `allowedOrigins` / `blockedOrigins` 拦截；支持 `--only-empty` 保护已有输入；结束后保持窗口打开交由人工处理。 |
-| **R2 · 业务提交与造数** | `seed`（单条、批量、`--scenario`）、`test` | 仅在显式授权的测试环境执行；严格单 worker、零重试；提交前记录查询线索，遇 `unknown`（退出码 `2`）立即中止批量并先核查原记录。 |
+| **R0 · 离线 / 只读检查** | `list`、`cases`、`doctor`、`env init`、`probe`、`capture`、`template init/check/upgrade`、`validate`、`fill/seed --dry-run`、`runs`、`inspect` | 不向目标系统写数据。探针读取结构，采值只读当前对象并在本机新建或明确追加工作簿，预检不占用、不发送。 |
+| **R1 · 页面操作不提交** | `fill`、`browser open` | 附着填写检查 `allowedOrigins` / `blockedOrigins`，支持 `--only-empty` 保护已有输入。`browser open` 只负责启动浏览器，打开地址前需自行确认授权。结束后保持窗口打开交由人工处理。失焦保存和即时上传可能造成实际写入，须提前说明与授权。 |
+| **R2 · 业务提交与造数** | `seed`（单条、批量、`--scenario`）、`test` | 仅在显式授权的测试环境执行。严格单 worker、零重试。提交前记录查询线索，遇 `unknown`（退出码 `2`）或 `created` 且 `verified: false`（退出码 `1`）停止批量和场景，先核查原记录。 |
 
-### 3.4 文档治理分级
+### 3.4 创建事实和验收结论
+
+本机检查点记录固定输入的指纹、允许动作、意图、回执与完成状态，服务于审计和恢复。工作簿仍是唯一业务输入。只有适配层知道什么请求允许发送、哪个键稳定、哪种读回可信以及怎样计算预期。私有记录不能代替跨机器幂等。
+
+`created` 需要真实业务编号。旧模块可省略 `verified` 并兼容返回 0，调用方不得把未声明当成通过。独立验收区分 PASS、FAIL 和 INCOMPLETE，缺证据也不能交接。明确未创建才可返回 `rejected`。提交可能已发生且查证不清时保留 `unknown`，禁止重发。字段进度 `stage: 'verified'` 只证明当前控件已核对。
+
+具体能力与证据见[内置模块矩阵](archive/v1.3.0/module-matrix.md)。实际接入按页面分别验收，尤其要核实所用角色与副作用。
+
+### 3.5 文档治理分级
 
 - **一级主文档（`docs/` 顶层）**：面向当前使用者、接入开发者与 Agent 的权威入口：
   - [产品定义与系统化分级](product-definition.md)（本页）

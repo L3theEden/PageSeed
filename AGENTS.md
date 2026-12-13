@@ -19,4 +19,8 @@
 - 已授权的陌生页面先用 `ps probe --url … --json` 查看控件元数据。脚手架在 `src/systems/scaffolded-registry.ts` 维护模块和场景的静态注册，`src/systems/registry.ts` 负责合并注册项。
 - Fill 完成后保留窗口供人工操作，受 `allowedOrigins`/`blockedOrigins` 保护。Seed 必须读回真实创建结果并区分 `created` / `rejected` / `unknown`，提交结果未知时先查询。Test 上下文独立，断言业务记录或错误。
 - 适配应通过 schema 声明敏感字段（`sensitive: true`）。进度及返回结果通过运行接口记录，页面模块自身避免输出原始业务数据。诊断包分享前人工检查。
+- 同路径子表用 `urlQuery`，按记录或角色区分时实现只读的 `readIdentity`。来源拒绝优先，附着、重定向和写前复核。只有 `capture` 可从已打开页面读取业务值用于采集，禁止取锁、进入编辑或触发保存。探针只读控件结构。
+- 维护 `items` 与具名 `details` 时复用 `detailSchemas()`。定位字段只核对，按业务行号和完整标识确认明细。声明 `fillEffects`，验证补空不清除下游。写前记录 started，读回一致才记录 verified。不要将控件进度当作创建验收。
+- `prepareSeed` 离线预检只读。实际执行在 `beforeOpen` 核对原记录，首次副作用前固定意图。验收未通过的 created 保留业务编号并返回 1，unknown 返回 2，均阻止后续步骤。不要清理或提交私有检查点、认证、实际附件和原始快照。回退代码时保留未决记录。
+- 维护公共契约时核对 [能力矩阵](docs/archive/v1.3.0/module-matrix.md) 与 [验收对照](docs/archive/v1.3.0/acceptance.md)。示例校验只解析纯数据，CLI 仅运行固定的本地预览参数，禁止把文档当脚本执行。多系统测试使用独立配置，显式选系统。
 - 先运行受影响的检查，再运行 `npm run check` 和 `npm test`。报告运行命令、实际结果、证据路径和未验证环境。保留单 worker 与零重试。
