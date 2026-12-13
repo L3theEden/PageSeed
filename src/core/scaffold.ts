@@ -114,20 +114,22 @@ function testUrlVariable(system: string) {
   return `PAGESEED_${system.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_TEST_URL`;
 }
 
+function sampleSchema(moduleId: string): WorkbookSchema {
+  return {
+    moduleId, version: 1,
+    fields: { business_code: { kind: 'text', label: '业务编号' } },
+    details: { lines: { fields: { line_value: { kind: 'text', label: '明细值' } } } },
+  };
+}
+
 function moduleSources(system: string, moduleName: string, workbookFile: string) {
   const directory = `src/systems/${system}/modules/${moduleName}`;
   const testEnv = testUrlVariable(system);
   return {
     schema: `import { defineWorkbookSchema } from '../../../../core/index.ts';
 
-export const schema = defineWorkbookSchema({
-  moduleId: '${moduleName}',
-  version: 1,
-  fields: {
-    business_code: { kind: 'text', label: '业务编号' },
-  },
-  // 按需添加 details 明细表，并通过第二个参数传入 validateCase 条件校验回调。
-});
+// 按需将 validateCase 作为第二个参数，分别验证草稿和提交条件。
+export const schema = defineWorkbookSchema(${JSON.stringify(sampleSchema(moduleName), null, 2)});
 `,
     page: `import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -142,31 +144,81 @@ const testId = 'confirmed-business-code';
 
 const form = (page: Page) => page.locator(formSelector);
 const businessCode = (page: Page) => form(page).getByTestId(testId);
+const rows = (page: Page) => form(page).getByTestId('confirmed-line');
+const lineValue = (page: Page, lineNo: number) =>
+  rows(page).and(page.locator('[data-line-no="' + lineNo + '"]')).getByTestId('confirmed-line-value');
+
+async function readLines(page: Page) {
+  const numbers = await rows(page).evaluateAll(nodes => nodes.map(node => node.getAttribute('data-line-no')));
+  const lines = [];
+  const seen = new Set<number>();
+  for (const number of numbers) {
+    const line_no = Number(number);
+    if (!Number.isSafeInteger(line_no) || line_no < 1 || String(line_no) !== number || seen.has(line_no)) {
+      throw new Error('lines.line_no 必须为唯一正整数，请核对页面行标识');
+    }
+    seen.add(line_no);
+  }
+  for (const line_no of seen) {
+    const control = await unique(lineValue(page, line_no), 4000, 'lines[' + line_no + '].line_value');
+    await expect(control).toBeVisible();
+    lines.push({ line_no, line_value: await control.inputValue() });
+  }
+  return lines;
+}
 
 export const pageModule = {
   schema,
   dataFile: '${workbookFile}',
   urlPatterns: [route],
+  // 同路径按需声明 urlQuery: { tab: 'detail' }，托管入口也要带上对应参数。
+  // 核实联动后可声明 fillEffects: { business_code: ['details.lines'] }。
+  // 如需按记录或角色区分，在 readIdentity 中返回稳定、只读的身份凭据。
   autoSaveNotice: '初次使用前，记录经已获授权环境核实的自动保存行为。',
   async open(page, environment) {
     await navigate(page, new URL(route, environment.baseUrl).href, environment);
   },
-  async assertReady(page) {
+  async assertReady(page: Page, intent: 'fill' | 'capture' = 'fill') {
+    // 两种模式都不点击编辑、不取锁。按实际页面补充身份和表单状态核对。
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-    await expect(await unique(form(page))).toBeVisible();
+    await expect(await unique(form(page), 4000, '表单')).toBeVisible();
+    const code = await unique(businessCode(page), 4000, 'data.business_code');
+    await expect(code).toBeVisible();
+    if (intent === 'capture') return;
+    await expect(code).toBeEditable();
   },
   async fill(page, data: TypedWorkbookCase<typeof schema>, progress) {
+    const lines = data.details?.lines ?? [];
+    // 只更新确认过的现有行，找不到时在首次写入前停止。
+    for (const { lineNo, values } of lines) {
+      if (values.line_value === undefined) continue;
+      const label = 'lines[' + lineNo + '].line_value';
+      await expect(await unique(lineValue(page, lineNo), 4000, label)).toBeEditable();
+    }
     const value = data.values.business_code;
-    if (value === undefined) return;
-    const step = '${moduleName}.fill.business_code';
-    progress(step, undefined, { field: 'business_code', stage: 'started' });
-    await textValue(businessCode(page), value);
-    progress(step, undefined, { field: 'business_code', stage: 'verified' });
+    if (value !== undefined) {
+      const step = '${moduleName}.fill.business_code';
+      progress(step, undefined, { field: 'business_code', stage: 'started' });
+      await textValue(businessCode(page), value);
+      progress(step, undefined, { field: 'business_code', stage: 'verified' });
+    }
+    for (const { lineNo, values } of lines) {
+      if (values.line_value === undefined) continue;
+      const step = '${moduleName}.fill.lines.line_value';
+      const location = { detail: 'lines', field: 'line_value', lineNo };
+      progress(step, undefined, { ...location, stage: 'started' });
+      await textValue(lineValue(page, lineNo), values.line_value);
+      progress(step, undefined, { ...location, stage: 'verified' });
+    }
   },
   async readValues(page) {
-    return { business_code: await (await unique(businessCode(page))).inputValue() };
+    const code = await unique(businessCode(page), 4000, 'data.business_code');
+    return { business_code: await code.inputValue(), details: { lines: await readLines(page) } };
   },
-  fieldLocator: (page, field, _lineNo, _detail) => field === 'business_code' ? businessCode(page) : undefined,
+  fieldLocator: (page, field, _lineNo, _detail) => {
+    if (_detail === 'lines' && _lineNo !== undefined && field === 'line_value') return lineValue(page, _lineNo);
+    if (!_detail && field === 'business_code') return businessCode(page);
+  },
   readValidationErrors: page => visibleAlerts(form(page)),
 } satisfies PageModule<typeof schema>;
 `,
@@ -177,7 +229,10 @@ export const pageModule = {
 - 在 schema.ts 声明业务字段和类型。工作簿位于 \`${workbookFile}\`。
 - 脚手架已在 src/systems/scaffolded-registry.ts 静态注册模块。请在本机配置文件登记已授权的测试环境。
 - Fill 逐项核查输入字段，支持保留用户已打开的表单。
-- 确认写入、业务读回和结果未知的处理方式后，再实现 Seed。
+- 示例中没有匹配行即为空表。实际页面须区分未加载、不可见和确实为空。按业务行号读写，禁止按显示序号猜行。
+- 缺少明细的页面应同步删除 schema、读回和定位分支，重新生成模板并保留原件。
+- 需要取锁时停止采值，改用获准的只读入口。缺少权限时不切换状态。
+- 确认提交与独立读回后再增补 Seed。prepareSeed 仅做离线预检，beforeOpen 先核对身份和原记录。
 - 指定 \`${testEnv}\` 后运行生成的测试。测试使用独立浏览器上下文，只填写并核对字段。
 `,
     test: `import { expect, test } from '@playwright/test';
@@ -186,7 +241,7 @@ import { pageModule } from '../${directory}/page.ts';
 
 test('${system}/${moduleName} fills the form using an Excel sample', async ({ page }) => {
   const url = process.env.${testEnv};
-  test.skip(!url, '配置 ${testEnv} 后运行此模块的只读填写验证');
+  test.skip(!url, '配置 ${testEnv} 后运行此模块的独立填写验证');
   if (!url) throw new Error('缺少模块测试环境 URL。');
   const row = selectCase(await loadWorkbook(pageModule.dataFile, pageModule.schema), 'EXAMPLE_001');
   await pageModule.open(page, { baseUrl: url, timeZone: 'Asia/Shanghai', manualLogin: false });
@@ -217,7 +272,7 @@ export const scenario: Scenario = async ctx => {
   if (first.exitCode || ctx.dryRun || ctx.mode === 'fill') return first.exitCode;
 
   // 首步实现提交和读回后，可通过 params 传递真实业务 ID，并按需选择角色环境。
-  // if (first.outcome?.status === 'created') {
+  // if (first.outcome?.status === 'created' && first.outcome.verified === true) {
   //   const next = await ctx.step({ module: '<next-module>', caseId: ctx.caseId ?? 'EXAMPLE_001',
   //     env: '<role-env>', params: { ...ctx.params, business_id: first.outcome.businessId } });
   //   return next.exitCode;
@@ -321,9 +376,7 @@ npm run ps -- scaffold scenario ${system} <场景名>
       await writeFile(target, content, { flag: 'wx' });
     }
     if (dataPath && moduleName) {
-      const schema: WorkbookSchema = {
-        moduleId: moduleName, version: 1, fields: { business_code: { kind: 'text', label: '业务编号' } },
-      };
+      const schema = sampleSchema(moduleName);
       await initTemplate(resolve(stage, dataPath), schema, { rows: [{ case_id: 'EXAMPLE_001', enabled: true, business_code: '001234' }] });
     }
 

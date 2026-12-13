@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -15,21 +15,12 @@ const executable = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const dataDir = fileURLToPath(new URL('../data/demo/', import.meta.url));
 const playwrightModule = new URL('../node_modules/@playwright/test/index.mjs', import.meta.url).href;
 
-async function workspace(info: TestInfo, editableAdmin = false) {
+async function workspace(info: TestInfo) {
   const cwd = info.outputPath('workspace');
-  await mkdir(join(cwd, 'data'), { recursive: true });
   const data = join(cwd, 'data', 'demo');
-  if (!editableAdmin) {
-    await symlink(dataDir, data, 'dir');
-  } else {
-    await mkdir(data);
-    const entries = await readdir(dataDir, { withFileTypes: true });
-    await Promise.all(entries.map(entry => {
-      const source = join(dataDir, entry.name);
-      const target = join(data, entry.name);
-      return entry.name === 'filing-admin.xlsx' ? copyFile(source, target) : symlink(source, target, entry.isDirectory() ? 'dir' : 'file');
-    }));
-  }
+  await mkdir(data, { recursive: true });
+  const fixtures = ['filing-create.xlsx', 'filing-admin.xlsx', 'filing-section-a.xlsx', 'filing-section-b.xlsx', 'filing-example.txt'];
+  await Promise.all(fixtures.map(name => copyFile(join(dataDir, name), join(data, name))));
   return cwd;
 }
 
@@ -121,7 +112,7 @@ test('申报场景离线校验主单并保存关联台账，动态分支等待�
 
 test('真实主单 ID 串起仅 A 与 A+B 的场景分支并读回工作簿明细', async ({ baseURL, request }, info) => {
   test.setTimeout(45_000);
-  const cwd = await workspace(info, true);
+  const cwd = await workspace(info);
   const config = await environmentFile(cwd, baseURL!);
   const firstRun = await nodeCli(cwd, scenarioArgs('seed', config, '--param', 'sections=a', '--set', 'title=仅申报 A'));
   const first = reportResult(firstRun);

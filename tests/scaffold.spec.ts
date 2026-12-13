@@ -331,3 +331,106 @@ test('A01 无默认表的旧模块允许显式 --data，多系统无默认项时
   expect((await cli('fill', ...args, '--system', 'pilot', '--data', dataFile, '--dry-run')).stdout).toContain('EXAMPLE_001');
   await expect(stat(join(root, 'output/runs'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
+
+test('A17 两个同路径样板独立接入，稀疏明细按行补空、只读复采，歧义和重复行零写入', async ({ playwright, baseURL }, info) => {
+  test.setTimeout(60_000);
+  const root = info.outputPath('scaffold-demo');
+  const cli = await temporaryProject(root);
+  const engine = ['src/cli.ts', 'src/cli/target.ts', 'src/core/workbook.ts', 'src/core/session-lifecycle.ts'];
+  const sources = () => Promise.all(engine.map(path => readFile(join(root, path), 'utf8')));
+  const original = await sources();
+  await cli('scaffold', 'system', 'pilot');
+  const config = join(root, 'config/environments.json');
+  await writeFile(config, JSON.stringify({ pilot: { local: { baseUrl: baseURL, timeZone: 'UTC' } } }));
+  for (const tab of ['detail', 'summary']) {
+    await cli('scaffold', 'module', 'pilot', tab);
+    const file = join(root, 'src/systems/pilot/modules', tab, 'page.ts');
+    const source = await readFile(file, 'utf8');
+    await writeFile(file, source.replace('/confirmed-form-route/' + tab, '/profile/new')
+      .replace('urlPatterns: [route],', "urlPatterns: [route], urlQuery: { tab: '" + tab + "' },")
+      .replace('new URL(route,', "new URL(route + '?tab=" + tab + "',"));
+    const relative = 'data/pilot/' + tab + '.xlsx';
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(join(root, relative));
+    const lines = workbook.getWorksheet('lines')!;
+    expect(lines.getRow(1).values).toEqual([, 'case_id', 'line_no', 'enabled', 'line_value']);
+    lines.getRow(2).values = ['EXAMPLE_001', 2, true, 'keep-existing'];
+    lines.getRow(3).values = ['EXAMPLE_001', 7, true, tab + '-007'];
+    await workbook.xlsx.writeFile(join(root, relative));
+    const args = ['--system', 'pilot', '--module', tab];
+    expect(JSON.parse((await cli('template', 'check', ...args, '--data', relative)).stdout).compatible).toBe(true);
+    expect(JSON.parse((await cli('cases', ...args, '--json')).stdout)[0].details.lines).toHaveLength(2);
+    await expect(cli('seed', ...args, '--case', 'EXAMPLE_001', '--dry-run', '--json'))
+      .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('未注册独立 Seed') });
+  }
+  const [listed] = JSON.parse((await cli('list', '--system', 'pilot', '--json')).stdout);
+  expect(listed.modules.map((m: { id: string }) => m.id)).toEqual(['detail', 'summary']);
+  for (const module of listed.modules) expect(module).toMatchObject({ templateVersion: 1, seed: false,
+    capabilities: { details: ['lines'], urlQuery: true, readValues: true, fill: true, prepareSeed: false } });
+  await cli('scaffold', 'scenario', 'pilot', 'review');
+  const scenario = join(root, 'src/systems/pilot/scenarios/review.ts');
+  await writeFile(scenario, (await readFile(scenario, 'utf8')).replace('<first-module>', 'detail'));
+  await exec(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: root, timeout: 15_000 });
+  expect(await sources()).toEqual(original);
+  await expect(stat(join(root, 'output/runs'))).rejects.toMatchObject({ code: 'ENOENT' });
+  const profile = info.outputPath('profile');
+  const context = await playwright.chromium.launchPersistentContext(profile, { args: ['--remote-debugging-port=0'] });
+  try {
+    const [port] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
+    const page = context.pages()[0]!;
+    let writes = 0;
+    let navigations = 0;
+    page.on('request', request => { if (request.method() !== 'GET') writes++; });
+    for (const tab of ['detail', 'summary']) {
+      const target = baseURL + '/profile/new?tab=' + tab;
+      await page.goto(target);
+      await page.setContent(`<h1>Confirmed form title</h1><form>
+        <input data-testid="confirmed-business-code">
+        <div data-testid="confirmed-line" data-line-no="7"><input data-testid="confirmed-line-value"></div>
+        <div data-testid="confirmed-line" data-line-no="2"><input data-testid="confirmed-line-value" value="manual"></div>
+        <span role="alert">本地测试提示</span>
+        <output id="changes">0</output></form>
+        <script>document.addEventListener('input', () => { document.getElementById('changes').textContent++; });</script>`);
+      const args = ['--url', target, '--cdp', 'http://127.0.0.1:' + port];
+      const countNavigation = () => { navigations++; };
+      page.on('framenavigated', countNavigation);
+      const fields = ['--case', 'EXAMPLE_001', '--only-empty', '--json'];
+      await expect(cli('fill', ...args, ...fields, '--module', tab === 'detail' ? 'summary' : 'detail'))
+        .rejects.toMatchObject({ code: 1 });
+      const first = page.getByTestId('confirmed-line').first();
+      await first.evaluate(element => element.setAttribute('data-line-no', '2'));
+      await expect(cli('fill', ...args, ...fields)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('line_no') });
+      await expect(page.locator('#changes')).toHaveText('0');
+      await first.evaluate(element => element.setAttribute('data-line-no', '7'));
+      const result = JSON.parse((await cli('fill', ...args, ...fields)).stdout);
+      expect(result.runs[0]).toMatchObject({ module: tab, status: 'filled' });
+      const steps = result.runs[0].steps;
+      expect(steps.filter((s: { field?: unknown }) => s.field).map((s: { field: unknown }) => s.field)).toEqual([
+        { field: 'business_code', stage: 'started' }, { field: 'business_code', stage: 'verified' },
+        { detail: 'lines', lineNo: 7, field: 'line_value', stage: 'started' },
+        { detail: 'lines', lineNo: 7, field: 'line_value', stage: 'verified' },
+      ]);
+      expect(steps).toContainEqual(expect.objectContaining({ step: '页面告警', detail: '本地测试提示' }));
+      await expect(page.getByTestId('confirmed-line')).toHaveCount(2);
+      await expect(first.locator('input')).toHaveValue(tab + '-007');
+      await expect(page.getByTestId('confirmed-line').last().locator('input')).toHaveValue('manual');
+      await expect(page.locator('#changes')).toHaveText('2');
+      const output = join(root, tab + '-captured.xlsx');
+      await page.getByTestId('confirmed-business-code').evaluate((el: HTMLInputElement) => { el.readOnly = true; });
+      await cli('capture', ...args, '--case', 'ROUNDTRIP', '--out', output);
+      const checked = await cli('validate', '--system', 'pilot', '--module', tab, '--data', output, '--case', 'ROUNDTRIP', '--json');
+      const data = JSON.parse(checked.stdout).runs[0].data;
+      expect(data.values).toEqual({ business_code: '001234' });
+      expect(data.details.lines).toMatchObject([
+        { lineNo: 2, values: { line_value: 'manual' } }, { lineNo: 7, values: { line_value: tab + '-007' } },
+      ]);
+      await expect(page.locator('#changes')).toHaveText('2');
+      page.off('framenavigated', countNavigation);
+    }
+    expect({ navigations, writes }).toEqual({ navigations: 0, writes: 0 });
+    await info.attach('scaffold-roundtrip', { contentType: 'application/json',
+      body: JSON.stringify({ modules: 2, lineNos: [2, 7], navigations, nonGetRequests: writes }) });
+  } finally {
+    await context.close();
+  }
+});

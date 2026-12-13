@@ -1,3 +1,4 @@
+import { describeModule } from '../../core/capabilities.ts';
 import { formatTable } from '../../core/console-table.ts';
 import { runDoctor } from '../../core/doctor.ts';
 import { environmentSnippet, loadEnvironments } from '../../core/environment.ts';
@@ -16,7 +17,7 @@ export const list: Command = async ({ values, usageFor }) => {
     .map(id => ({
       system: id,
       environments: Object.keys(Object.hasOwn(config, id) ? config[id]! : {}),
-      modules: [...(systems.get(id) ?? [])].map(([id, module]) => ({ id, dataFile: module.dataFile, seed: Boolean(module.seed) })),
+      modules: [...(systems.get(id)?.values() ?? [])].map(describeModule),
       scenarios: [...(scenarios.get(id)?.keys() ?? [])],
     }));
   if (values.json) show(rows);
