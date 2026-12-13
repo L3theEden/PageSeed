@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Browser, Page } from '@playwright/test';
 import { parseCdpEndpoint } from './attach.ts';
 import type { Environment } from './module.ts';
-import { globalBlocklist, parseOriginList } from './route.ts';
+import { assertAllowedOrigin, globalBlocklist, parseOriginList } from './route.ts';
 
 type RecordValue = Record<string, unknown>;
 type RawEnvironments = Record<string, Record<string, RecordValue>>;
@@ -321,9 +321,11 @@ export async function assertAuthenticated(page: Page, env: Environment): Promise
 }
 
 export async function navigate(page: Page, url: string, env: Environment): Promise<void> {
+  assertAllowedOrigin(url, env);
   const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: env.navigationTimeoutMs ?? 15_000 }).catch(error => {
     throw new Error('页面打开失败，请检查地址、网络、代理、证书或导航超时设置。', { cause: error });
   });
+  assertAllowedOrigin(page.url(), env);
   if (response?.status() === 401) throw new LoginRequiredError();
   await assertAuthenticated(page, env);
   if (response && response.status() >= 400) throw new Error(`页面打开失败（HTTP ${response.status()}）`);

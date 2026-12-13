@@ -377,3 +377,48 @@ test('托管多步填写只提示一次登录，末步保留页面直到人工�
     await service.stop();
   }
 });
+
+test('A02 附着场景跨步骤和就绪期间换记录时，禁止写入新对象并保留原窗口', async ({ baseURL, playwright }, info) => {
+  const directory = info.outputPath('browser');
+  const browser = await playwright.chromium.launchPersistentContext(directory, { args: ['--remote-debugging-port=0'] });
+  try {
+    const [port] = (await readFile(join(directory, 'DevToolsActivePort'), 'utf8')).split('\n');
+    const page = browser.pages()[0]!;
+    const url = baseURL + '/profile/new?tab=detail&ref=PrivateFirst';
+    for (const change of ['during-ready', 'between-identities', 'between-routes']) {
+      await page.goto(url);
+      let identity = 'PrivateFirst';
+      const edited: string[] = [];
+      const common = options(baseURL!, {
+        ...profile, urlQuery: { tab: 'detail' },
+        async readIdentity(active) { return change === 'between-routes' ? 'constant' : identity; },
+        async assertReady(active) {
+          await profile.assertReady(active);
+          if (change === 'during-ready') identity = 'PrivateOther';
+        },
+        async fill(active, data) {
+          edited.push(identity);
+          await active.getByTestId('employee_code').fill(String(data.values.employee_code));
+        },
+      });
+      const result = await runScenario({ ...common, mode: 'fill',
+        attach: { url, cdpUrl: 'http://127.0.0.1:' + port },
+        async scenario(ctx) {
+          const step = { ...first, selection: { only: ['employee_code'] } };
+          const previous = await ctx.fill(step);
+          if (previous.exitCode || change === 'during-ready') return previous.exitCode;
+          if (change === 'between-routes') await page.evaluate(() => history.replaceState(null, '', '?tab=detail&ref=PrivateOther'));
+          identity = 'PrivateOther';
+          return (await ctx.fill({ ...step, caseId: 'PROFILE_002' })).exitCode;
+        },
+      });
+      expect(result.exitCode, change).toBe(1);
+      expect(edited).toEqual(change === 'during-ready' ? [] : ['PrivateFirst']);
+      expect(JSON.stringify(result)).not.toMatch(/PrivateFirst|PrivateOther/);
+      expect(page.isClosed()).toBe(false);
+      if (change !== 'during-ready') await expect(page.getByTestId('employee_code')).toHaveValue('000271');
+    }
+  } finally {
+    await browser.close();
+  }
+});

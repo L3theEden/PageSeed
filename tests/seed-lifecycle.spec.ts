@@ -199,3 +199,23 @@ test('A14 CLI 验收失败终止批量，JSON、runs、inspect 与 clean 保留�
   expect(JSON.parse((await cli('clean', '--apply', '--older-than-days', '1')).stdout).runs).toEqual([ids[1]]);
   expect(JSON.parse((await cli('inspect', ids[0]!)).stdout).outcome).toEqual(record.outcome);
 });
+
+test('A02 托管入口重定向到同路径错误子表、禁止来源预检均不能编辑或提交', async ({ baseURL }) => {
+  for (const blocked of [false, true]) {
+    const calls: string[] = [];
+    const args = options(baseURL!, {
+      ...profileModule, urlQuery: { tab: 'detail' },
+      async prepareSeed() {
+        return { async beforeOpen() { calls.push('lookup'); return undefined; } };
+      },
+      async open(page) { calls.push('open'); await page.goto(baseURL + '/profile/new?tab=other'); },
+      async fill() { calls.push('fill'); },
+      async seed() { calls.push('submit'); return { status: 'rejected', reason: 'not allowed' }; },
+    });
+    const result = await run({ ...args, environment: {
+      ...args.environment, blockedOrigins: blocked ? [new URL(baseURL!).origin] : [],
+    } });
+    expect(result.exitCode).toBe(1);
+    expect(calls).toEqual(blocked ? [] : ['lookup', 'open']);
+  }
+});

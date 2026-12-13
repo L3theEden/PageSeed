@@ -211,7 +211,7 @@ function matchesModule(url: URL, module: PageModule, explicit: boolean) {
 
 export function assertPageRoute(value: string, module: PageModule) {
   if (!matchesModule(httpUrl(value, '目标网址'), module, true)) {
-    throw new Error('当前附着页面与模块路径或参数不匹配，请核对原标签页。');
+    throw new Error('当前页面与模块路径或参数不匹配，请核对目标表单。');
   }
 }
 

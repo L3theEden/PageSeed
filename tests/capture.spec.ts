@@ -89,6 +89,12 @@ test.describe('采集现有浏览器表单', () => {
     await expect(capture(append)).rejects.toThrow('取锁');
     expect(counts).toEqual({ ...actionCounts(), query: 1 });
     locked = false;
+    await expect(capture({ ...append, module: { ...module, async assertReady() {
+      identity = 'changed-while-waiting';
+    } } })).rejects.toThrow('同一记录');
+    expect(await readFile(out)).toEqual(bytes);
+    expect(counts).toEqual({ ...actionCounts(), query: 1 });
+    identity = 'same-role';
     await expect(capture({ ...append, module: { ...module, async readValues(active) {
       identity = 'other-role';
       return module.readValues!(active);

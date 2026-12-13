@@ -210,15 +210,19 @@ export async function capture(options: CaptureOptions) {
     return result;
   }
   let identity: string | undefined;
-  async function confirmReadOnly() {
-    await readPage(() => assertAuthenticated(attached.page, environment), '无法确认页面的登录状态。');
-    await readPage(() => module.assertReady(attached.page, 'capture'),
-      '无法确认只读状态。请核对当前身份和表单，需编辑或取锁时停止采值。');
+  async function assertIdentity() {
     if (module.readIdentity) {
       const current = await readPage(() => module.readIdentity!(attached.page).catch(() => ''), '无法核对当前对象。');
       if (!current || identity !== undefined && identity !== current) throw new Error('无法确认同一记录和会话，停止采值。');
       identity = current;
     }
+  }
+  async function confirmReadOnly() {
+    await readPage(() => assertAuthenticated(attached.page, environment), '无法确认页面的登录状态。');
+    await assertIdentity();
+    await readPage(() => module.assertReady(attached.page, 'capture'),
+      '无法确认只读状态。请核对当前身份和表单，需编辑或取锁时停止采值。');
+    await assertIdentity();
   }
   let rows: ReturnType<typeof captureRows>;
   try {

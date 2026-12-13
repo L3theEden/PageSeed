@@ -274,6 +274,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
     }
     if (!attach && environment.manualLogin && !process.stdin.isTTY) throw new Error('人工登录需要交互终端');
     if (attach) guard.assert(attach.url);
+    else assertAllowedOrigin(environment.baseUrl, environment);
     await options.onPrepared?.(data.caseId);
     if (mode === 'fill') log(`填写前提示 ${current.redactor.redact(module.autoSaveNotice)}`);
     if (preparation?.isolated && options.sharedSession) throw new Error('该步骤要求独立上下文，不能复用共享会话');
@@ -283,7 +284,13 @@ export async function run(options: RunOptions): Promise<RunResult> {
       current.record.status = 'interrupted';
       return { exitCode: 130 };
     }
-    if (attach) attachedTarget = active.url();
+    if (attach) {
+      attachedTarget = active.url();
+      if (module.urlQuery && new URL(attach.url).href !== attachedTarget) {
+        await session.disconnect();
+        throw new Error('附着目标与指定参数网址不一致，请核对原记录');
+      }
+    }
     unwatch = guard.watch(active, detail => current.progress('page.dialog', detail), () => current.record.redaction.sensitive);
     if (preparation) {
       current.progress('seed.beforeOpen');
@@ -300,7 +307,10 @@ export async function run(options: RunOptions): Promise<RunResult> {
       function checkTarget(url: string) {
         if (attach) guard.assert(url);
         else {
-          if (url !== 'about:blank') assertAllowedOrigin(url, environment);
+          if (url !== 'about:blank') {
+            assertAllowedOrigin(url, environment);
+            assertPageRoute(url, module);
+          }
           if (url !== openedUrl) throw new Error('托管页面已切换，请核对记录后重新操作');
         }
       }
@@ -311,20 +321,25 @@ export async function run(options: RunOptions): Promise<RunResult> {
       let identity: string | undefined;
       async function assertIdentity() {
         if (!module.readIdentity) return;
-        guard.assert(active.url());
+        checkTarget(active.url());
         const observed = await module.readIdentity(active).catch(() => '');
-        guard.assert(active.url());
-        if (!observed || identity !== undefined && identity !== observed) throw new Error('无法确认同一记录和会话，已停止操作。');
+        checkTarget(active.url());
+        if (!observed?.trim() || identity !== undefined && identity !== observed ||
+            attach && options.sharedSession && !options.sharedSession.sameIdentity(module.schema.moduleId, observed)) {
+          if (attach) await session.disconnect();
+          throw new Error('无法确认同一记录和会话，已停止操作。');
+        }
         identity = observed;
       }
       checkTarget(active.url());
+      await assertIdentity();
       await module.assertReady(active, 'fill');
       checkTarget(active.url());
       await assertIdentity();
       guard.assert(active.url());
       if (attach) {
         const url = active.url();
-        await options.onPrepared?.(data.caseId, !privateAttachedUrl && current.redactor.redact(url) === url ? url : undefined);
+        await options.onPrepared?.(data.caseId, !privateAttachedUrl && !module.readIdentity && current.redactor.redact(url) === url ? url : undefined);
       }
       onPage = true;
       if (canCollectEvidence() && (!attach || options.trace)) {

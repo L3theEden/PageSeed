@@ -109,6 +109,7 @@ export function createRunSession(options: Pick<RunOptions, 'attach' | 'environme
 export interface SharedRunSession {
   start(progress: Progress): Promise<{ context: BrowserContext; page: Page }>;
   assertManagedOrAttached(url: string): void;
+  sameIdentity(module: string, identity: string): boolean;
   disconnect(): Promise<void> | undefined;
   readonly interrupted: boolean;
   readonly allowEvidence: boolean;
@@ -122,6 +123,8 @@ export class ScenarioSessionPool {
   private readonly sessions = new Map<string, { context: BrowserContext; page: Page }>();
   private sensitive = false;
   private attached?: Promise<AttachedPage>;
+  private pinnedUrl?: string;
+  private readonly identities = new Map<string, string>();
   private terminal?: ReturnType<typeof operator>;
   private closing?: Promise<void>;
   private readonly environment: Environment;
@@ -224,6 +227,11 @@ export class ScenarioSessionPool {
     } else progress('browser.reuse');
     const { page } = await this.attached;
     assert(page.url());
+    this.pinnedUrl ??= page.url();
+    if (this.pinnedUrl !== page.url()) {
+      await this.disconnect();
+      throw new Error('附着场景的原标签页已切换，停止后续操作。');
+    }
     return { page, context: page.context() };
   }
 
@@ -241,6 +249,10 @@ export class ScenarioSessionPool {
         return attach ? pool.startAttached(attach, assert, progress) : pool.startManaged(env, environment, progress);
       },
       assertManagedOrAttached: assert,
+      sameIdentity(module, identity) {
+        if (!pool.identities.has(module)) pool.identities.set(module, identity);
+        return pool.identities.get(module) === identity;
+      },
       disconnect: () => pool.disconnect(),
       get interrupted() { return pool.interrupted; },
       get allowEvidence() { return !pool.sensitive; },
