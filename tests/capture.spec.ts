@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import type { BrowserContext } from '@playwright/test';
 import JSZip from 'jszip';
+import { actionCounts } from './support/project.ts';
+import type { PageModule } from '../src/core/module.ts';
 import { capture } from '../src/core/capture.ts';
 import { readLastRun, writeLastRun } from '../src/core/last-run.ts';
 import { checkTemplate, initTemplate } from '../src/core/template.ts';
@@ -28,6 +30,79 @@ test.describe('采集现有浏览器表单', () => {
   test.afterEach(async () => {
     await browser?.close();
     await rm(profile, { recursive: true, force: true });
+  });
+
+  test('A03/A04 只读采值不取锁，遗漏位置保留行号，身份或会话变化不发布', async ({ baseURL }, info) => {
+    const environment = { baseUrl: baseURL!, manualLogin: false, timeZone: 'UTC', loginDetection: { selector: '#sign-in' } };
+    const url = baseURL + '/profile/new';
+    const page = browser.pages()[0]!;
+    await page.goto(url);
+    const counts = actionCounts();
+    page.on('framenavigated', () => counts.navigation++);
+    page.on('filechooser', () => counts.upload++);
+    page.on('request', req => { if (req.method() === 'POST') counts.submit++; });
+    await page.exposeFunction('countEdit', () => counts.edit++);
+    await page.evaluate(() => {
+      const count = () => (window as unknown as { countEdit(): void }).countEdit();
+      document.addEventListener('input', count);
+      document.addEventListener('click', count);
+    });
+    const secret = 'SYNTHETIC-PRIVATE-TEXT';
+    const hidden = { kind: 'text', sensitive: true } as const;
+    let locked = false;
+    let identity = 'same-role';
+    const module: PageModule = {
+      ...profileModule,
+      schema: {
+        moduleId: 'readonly', version: 1, fields: { contact: hidden, code: 'text' },
+        items: { fields: { note: hidden, value: 'number' } },
+        details: { members: { fields: { attachment: hidden, active: 'boolean' } } },
+      },
+      async assertReady(active, intent) {
+        if (intent !== 'capture') await active.getByTestId('note').fill('edit');
+        if (locked) throw new Error('需取锁才能读取');
+        await profileModule.assertReady(active);
+      },
+      async readIdentity() { return identity; },
+      async readValues() {
+        counts.query++;
+        return {
+          contact: secret, code: '001',
+          items: [{ line_no: 2, note: secret }, { line_no: 7, value: 0 }],
+          details: { members: [{ line_no: 5, attachment: secret, active: false }, { line_no: 9, attachment: '' }] },
+        };
+      },
+    };
+    const options = { module, environment, attach: { cdpUrl: endpoint, url }, caseId: 'FIRST' };
+    const out = info.outputPath('safe.xlsx');
+    const written = await capture({ ...options, out });
+    expect(written).toMatchObject({ items: 1, details: { members: 1 }, omittedSensitive: 3,
+      omittedFields: ['data.contact', 'items[2].note', 'members[5].attachment'] });
+    expect(JSON.stringify(written)).not.toContain(secret);
+    const [row] = await loadWorkbook(out, module.schema);
+    expect(row).toMatchObject({ values: { code: '001' }, items: [{ lineNo: 7, values: { value: 0 } }],
+      details: { members: [{ lineNo: 5, values: { active: false } }] } });
+    expect(JSON.stringify(row)).not.toContain(secret);
+    const bytes = await readFile(out);
+    const append = { ...options, append: out, caseId: 'NEXT' };
+    locked = true;
+    await expect(capture(append)).rejects.toThrow('取锁');
+    expect(counts).toEqual({ ...actionCounts(), query: 1 });
+    locked = false;
+    await expect(capture({ ...append, module: { ...module, async readValues(active) {
+      identity = 'other-role';
+      return module.readValues!(active);
+    } } })).rejects.toThrow('同一记录');
+    expect(await readFile(out)).toEqual(bytes);
+    await expect(capture({ ...append, module: { ...module, async readValues(active) {
+      await active.evaluate(() => { document.body.append(Object.assign(document.createElement('div'),
+        { id: 'sign-in', textContent: 'Sign in' })); });
+      return module.readValues!(active);
+    } } })).rejects.toThrow('登录状态');
+    expect(await readFile(out)).toEqual(bytes);
+    expect(counts).toEqual({ ...actionCounts(), query: 3 });
+    expect(page.isClosed()).toBe(false);
+    await info.attach('read-only', { contentType: 'application/json', body: JSON.stringify({ counts, omitted: written.omittedFields }) });
   });
 
   test('新工作簿保留前导零、日期、零和 FALSE，采集不修改页面', async ({ baseURL }, info) => {

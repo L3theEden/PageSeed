@@ -238,3 +238,20 @@ test('在读取工作簿前拒绝非法 Excel 表名和大小写冲突', async (
   expect(descriptors).toMatchObject([{ sheet: 'items', isLegacyItems: true },
     { key: maximum, sheet: maximum, isLegacyItems: false }]);
 });
+
+test('A06 动态适用性区分缺键、空值、角色不可见和停用，读取失败不写入', async ({ page }) => {
+  const { readQuota } = await import('./support/conditional-field.ts');
+  await page.setContent('<input value="001"><input hidden value="0"><span>text</span>');
+  const input = page.locator('input');
+  const current = { enabled: true, quota: 0 };
+  expect(await readQuota({}, 1, input)).toEqual({ reason: 'unsupported' });
+  expect(await readQuota({ enabled: false }, 2, input)).toEqual({ reason: 'disabled' });
+  await expect(readQuota({}, 2, input)).rejects.toThrow('missing');
+  await expect(readQuota({ quota: null }, 2, input)).rejects.toThrow('null');
+  await expect(readQuota({ quota: false }, 2, input)).rejects.toThrow('unconfirmed');
+  for (const locator of [page.locator('textarea'), input.last(), input, page.locator('span')]) {
+    await expect(readQuota(current, 2, locator)).rejects.toThrow(/data.quota 读取/);
+  }
+  expect(await readQuota(current, 2, input.first())).toEqual({ reason: 'applicable', value: '001' });
+  await expect(input.last()).toHaveValue('0');
+});

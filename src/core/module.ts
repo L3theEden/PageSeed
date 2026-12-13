@@ -49,7 +49,9 @@ export interface PageModule<S extends WorkbookSchema = WorkbookSchema> {
   fillEffects?: Readonly<Record<string, readonly string[]>>;
   autoSaveNotice: string;
   open(page: Page, environment: Environment, params?: Readonly<Record<string, string>>): Promise<void>;
-  assertReady(page: Page): Promise<void>;
+  /** Opaque record, role and session identity. Never persisted. */
+  readIdentity?(page: Page): Promise<string>;
+  assertReady(page: Page, intent?: 'fill' | 'capture'): Promise<void>;
   fill(page: Page, data: TypedWorkbookCase<S>, progress: Progress): Promise<void>;
   readValues?(page: Page): Promise<PageValues>;
   fieldLocator?(page: Page, field: string, lineNo?: number, detail?: string): Locator | undefined;

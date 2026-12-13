@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { link, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import ExcelJS from 'exceljs';
 import { checkTemplate, initTemplate, upgradeTemplate } from '../src/core/template.ts';
@@ -156,6 +156,12 @@ test('升级拒绝不同模块、覆盖和无效迁移，保留原文件与并�
   await initTemplate(original, old, { rows: [{ case_id: 'ONE', code: 42 }] });
   const before = await readFile(original);
   await expect(upgradeTemplate(original, original, old)).rejects.toThrow('需要新输出路径');
+  for (const [name, create] of [['hard', link], ['symbolic', symlink]] as const) {
+    const alias = info.outputPath(name + '.xlsx');
+    await create(original, alias);
+    await expect(upgradeTemplate(original, alias, old)).rejects.toThrow('需要新输出路径');
+    expect(await readFile(alias)).toEqual(before);
+  }
   await expect(upgradeTemplate(original, output, { ...old, moduleId: 'another.module' })).rejects.toThrow('应属于模块');
   await expect(upgradeTemplate(original, invalidOutput, schema)).rejects.toThrow('迁移后的数据未通过新模板校验');
   await expect(readFile(invalidOutput)).rejects.toMatchObject({ code: 'ENOENT' });

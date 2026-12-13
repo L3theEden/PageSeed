@@ -1,3 +1,4 @@
+import type { Frame } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { chmod, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -42,7 +43,7 @@ function pathFor(options: CaptureOptions) {
 function captureRows(pageValues: PageValues, options: CaptureOptions, file: string) {
   const { module: { schema }, caseId, caseName, environment } = options;
   const parsing = resolveOptions({ timeZone: environment.timeZone });
-  let omittedSensitive = 0;
+  const omittedFields: string[] = [];
 
   function fields(values: Record<string, unknown>, definitions: WorkbookSchema['fields'], at: string) {
     const captured: [string, NonNullable<TemplateRow[string]>][] = [];
@@ -51,7 +52,7 @@ function captureRows(pageValues: PageValues, options: CaptureOptions, file: stri
       if (isBlank(value) || (Array.isArray(value) && value.length === 0)) continue;
       const spec = fieldSpec(definition);
       if (spec.sensitive) {
-        omittedSensitive++;
+        omittedFields.push(`${at}.${field}`);
         continue;
       }
       let original = value;
@@ -101,7 +102,7 @@ function captureRows(pageValues: PageValues, options: CaptureOptions, file: stri
     return [detail.sheet, rows] as const;
   });
   const { items = [], ...details } = Object.fromEntries(detailEntries);
-  return { data, items, details, omittedSensitive };
+  return { data, items, details, omittedFields };
 }
 
 async function validateCaptured(file: string, options: CaptureOptions) {
@@ -109,7 +110,8 @@ async function validateCaptured(file: string, options: CaptureOptions) {
   if (!rows.some(row => row.caseId === options.caseId)) throw new Error('采值工作簿未能通过用例回读，原工作簿保持不变。');
 }
 
-async function create(file: string, options: CaptureOptions, { data, items, details }: ReturnType<typeof captureRows>) {
+async function create(file: string, options: CaptureOptions, { data, items, details }: ReturnType<typeof captureRows>,
+  beforePublish: () => Promise<void>) {
   await mkdir(dirname(file), { recursive: true });
   const staging = await mkdtemp(join(dirname(file), '.pageseed-capture-'));
   try {
@@ -118,6 +120,7 @@ async function create(file: string, options: CaptureOptions, { data, items, deta
     await validateCaptured(candidate, options);
     await chmod(candidate, 0o600);
     // Publish after validation without replacing a file created by another process.
+    await beforePublish();
     await link(candidate, file).catch(cause => {
       if ((cause as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('目标文件已存在。请改用新路径或明确指定 --append。');
       throw cause;
@@ -127,7 +130,8 @@ async function create(file: string, options: CaptureOptions, { data, items, deta
   }
 }
 
-async function append(file: string, options: CaptureOptions, { data, items, details }: ReturnType<typeof captureRows>) {
+async function append(file: string, options: CaptureOptions, { data, items, details }: ReturnType<typeof captureRows>,
+  beforePublish: () => Promise<void>) {
   const lock = `${file}.pageseed-capture.lock`;
   const locking = await open(lock, 'wx', 0o600).catch(cause => {
     if ((cause as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('工作簿已有追加锁，请等当前操作结束。');
@@ -153,6 +157,7 @@ async function append(file: string, options: CaptureOptions, { data, items, deta
     await writeFile(temporary, output, { flag: 'wx', mode: 0o600 });
     await validateCaptured(temporary, options);
     await chmod(temporary, info.mode & 0o777);
+    await beforePublish();
     const current = await lstat(file);
     if (!current.isFile() || current.ino !== info.ino || current.dev !== info.dev || !original.equals(await readFile(file))) {
       throw new Error('工作簿在采集中已变化，请重新核对后再追加。');
@@ -177,11 +182,16 @@ export async function capture(options: CaptureOptions) {
   const target = attached.page.url();
   redactor.rememberUrl(new URL(attach.url));
   redactor.rememberUrl(new URL(target), module.urlPatterns);
+  let navigated = false;
+  const onNavigation = (frame: Frame) => { if (frame === attached.page.mainFrame()) navigated = true; };
+  attached.page.on('framenavigated', onNavigation);
   function assertTarget() {
     const current = attached.page.url();
     assertAllowedOrigin(current, environment);
-    if (current === target) assertPageRoute(current, module);
-    if (current !== target) throw new Error('目标标签页在采集中已切换，未写入工作簿。');
+    if (navigated || attached.page.isClosed() || current !== target) {
+      throw new Error('目标标签页在采集中已切换，未写入工作簿。');
+    }
+    assertPageRoute(current, module);
   }
   async function readPage<T>(action: () => Promise<T>, error: string) {
     assertTarget();
@@ -199,21 +209,32 @@ export async function capture(options: CaptureOptions) {
     assertTarget();
     return result;
   }
-  let pageValues: PageValues;
-  try {
-    assertTarget();
+  let identity: string | undefined;
+  async function confirmReadOnly() {
     await readPage(() => assertAuthenticated(attached.page, environment), '无法确认页面的登录状态。');
-    await readPage(() => module.assertReady(attached.page), '无法确认当前页面。请核对表单与模块设置。');
-    pageValues = await readPage(() => readValues.call(module, attached.page), '无法读取当前页面字段。请确认表单可见且控件未变化。');
+    await readPage(() => module.assertReady(attached.page, 'capture'),
+      '无法确认只读状态。请核对当前身份和表单，需编辑或取锁时停止采值。');
+    if (module.readIdentity) {
+      const current = await readPage(() => module.readIdentity!(attached.page).catch(() => ''), '无法核对当前对象。');
+      if (!current || identity !== undefined && identity !== current) throw new Error('无法确认同一记录和会话，停止采值。');
+      identity = current;
+    }
+  }
+  let rows: ReturnType<typeof captureRows>;
+  try {
+    await confirmReadOnly();
+    const pageValues = await readPage(() => readValues.call(module, attached.page), '无法读取当前页面字段。请确认表单可见且控件未变化。');
+    rows = captureRows(pageValues, options, file);
+    if (options.append !== undefined) await append(file, options, rows, confirmReadOnly);
+    else await create(file, options, rows, confirmReadOnly);
   } finally {
+    attached.page.off('framenavigated', onNavigation);
     await attached.disconnect();
   }
-  const rows = captureRows(pageValues, options, file);
-  if (options.append !== undefined) await append(file, options, rows);
-  else await create(file, options, rows);
   const details = Object.entries(rows.details);
   return {
-    path: file, caseId: options.caseId, items: rows.items.length, omittedSensitive: rows.omittedSensitive,
+    path: file, caseId: options.caseId, items: rows.items.length, omittedSensitive: rows.omittedFields.length,
+    ...(rows.omittedFields.length && { omittedFields: rows.omittedFields }),
     ...(details.length ? { details: Object.fromEntries(details.map(([name, entries]) => [name, entries.length])) } : {}),
   };
 }

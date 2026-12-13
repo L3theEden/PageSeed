@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { link, mkdir, open, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import ExcelJS from 'exceljs';
 import type { Cell, Worksheet } from 'exceljs';
@@ -241,7 +241,15 @@ export async function upgradeTemplate(from: string, out: string, schema: Workboo
   const file = resolve(out);
   if (extname(file).toLowerCase() !== '.xlsx') throw new Error('模板输出路径应使用 .xlsx 扩展名。');
   const source = await readWorkbookFile(from);
-  if (source.file === file) throw new Error('升级需要新输出路径，源工作簿保持不变。');
+  const output = await stat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (output) {
+    const original = await stat(source.file);
+    if (original.dev === output.dev && original.ino === output.ino) {
+      throw new Error('升级需要新输出路径，源工作簿保持不变。');
+    }
+  }
   const metadata = new Map<string, TemplateValue>();
   const meta = source.workbook.getWorksheet('meta');
   if (meta?.getCell('A1').value !== 'key' || meta.getCell('B1').value !== 'value') {
