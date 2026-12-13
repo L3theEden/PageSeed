@@ -61,6 +61,7 @@ export async function executeCases(context: CommandContext, mode: 'fill' | 'vali
         });
       },
     });
+    if (result.outcome?.status === 'created' && result.outcome.verified === false) return report.finish(1);
     if (values['copy-id'] && result.outcome?.status === 'created') {
       try {
         copyBusinessId(result.outcome.businessId);

@@ -11,12 +11,12 @@ import { checkSelection, FillProtectionError, selectFill, shellWord } from './fi
 import type { FillSelection } from './fill-selection.ts';
 import type { FieldComparison } from './highlight.ts';
 import { runsRoot } from './ledger.ts';
-import type { Environment, FieldProgress, PageModule, Progress, SeedOutcome } from './module.ts';
+import type { Environment, FieldProgress, PageModule, Progress, SeedOutcome, SeedPreparation } from './module.ts';
 import { createOriginGuard } from './origin-guard.ts';
 import { printRecovery, recoveryProgress } from './recovery.ts';
 import { createRedactor } from './redact.ts';
 import type { redactionMemory } from './redact.ts';
-import { assertPageRoute, isReplayablePageUrl, parseRoutePath } from './route.ts';
+import { assertAllowedOrigin, assertPageRoute, isReplayablePageUrl, parseRoutePath } from './route.ts';
 import { createRunSession } from './session-lifecycle.ts';
 import type { SharedRunSession } from './session-lifecycle.ts';
 import {
@@ -141,6 +141,8 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const selection = options.selection ?? {};
   const log = options.json ? console.error : console.log;
   const firstRunId = newRunId();
+  const now = new Date();
+  let preparation: SeedPreparation | void = undefined;
   let current = makeJournal(options, firstRunId, log);
   const ownedSession = options.sharedSession ? undefined : createRunSession(options, log);
   const session = options.sharedSession ?? ownedSession!;
@@ -176,12 +178,28 @@ export async function run(options: RunOptions): Promise<RunResult> {
   let unwatch: (() => void) | undefined;
   let recovery = recoveryProgress();
   async function loadCase(caseId: string, runId: string, redactor: ReturnType<typeof createRedactor>) {
-    const settings = { runId, timeZone: environment.timeZone };
+    const settings = { runId, timeZone: environment.timeZone, now: runId === firstRunId ? now : new Date() };
     const selected = selectCase(await loadWorkbook(dataFile, module.schema, settings), caseId);
     redactor.collect(selected);
     const data = applyOverrides(selected, module.schema, options.overrides ?? [], settings);
     redactor.collect(data);
     return data;
+  }
+  function conclude(outcome: SeedOutcome): RunResult {
+    const { redactor, record } = current;
+    // Keep protocol flags typed even when the schema also masks a boolean or a field called "status".
+    record.outcome = outcome.status === 'created'
+      ? { ...redactor.redact(outcome), status: 'created', verified: outcome.verified }
+      : { ...redactor.redact(outcome), status: outcome.status } as SeedOutcome;
+    record.status = outcome.status;
+    if (outcome.status === 'created') {
+      const verdict = outcome.verified === undefined ? '未声明' : outcome.verified ? '通过' : '未通过，停止交接';
+      log(`已读回创建记录 ${redactor.redact(outcome.businessId)}，独立验收${verdict}`);
+      return { exitCode: outcome.verified === false ? 1 : 0, outcome };
+    }
+    console.error(redactor.redact(outcome.reason));
+    if (outcome.status === 'unknown') console.error(`提交结果待确认，请先查询 ${redactor.redact(outcome.lookup)}`);
+    return { exitCode: outcome.status === 'unknown' ? 2 : 1, outcome };
   }
   function readOnlyStatus(status: string) {
     current.record.status = status;
@@ -208,11 +226,21 @@ export async function run(options: RunOptions): Promise<RunResult> {
     remember(data);
     assertCaseValid(data, module.schema, mode);
     if (mode === 'seed' && !module.seed) throw new Error('该模块未注册独立 Seed 路径');
+    if (mode === 'seed' && attach) throw new Error('Seed 仅允许托管会话');
+    if (mode === 'seed' && module.prepareSeed) {
+      current.progress('seed.prepare');
+      preparation = await module.prepareSeed(data, {
+        runId: firstRunId, system: options.system, environmentName: options.environmentName,
+        environment, params: Object.freeze({ ...options.params }), dryRun: Boolean(options.dryRun), now,
+      }, current.progress);
+      if (session.interrupted) throw new Error('已中断');
+    }
     if (mode === 'validate' || options.dryRun) {
       if (mode === 'fill') {
         current.record.effectiveData = current.redactor.redactCase(selectFill(data, module, selection).effective);
         if (selection.onlyEmpty) log('--only-empty 会在读取实际页面后判定，预览只显示候选字段。');
       }
+      if (mode === 'seed' && options.scenario) current.progress('scenario.deferred', '依赖实际业务编号的步骤待运行时确定。');
       if (!options.json) log(JSON.stringify(current.record.effectiveData ?? current.record.data, null, 2));
       return readOnlyStatus(options.dryRun ? 'planned' : 'valid');
     }
@@ -220,7 +248,8 @@ export async function run(options: RunOptions): Promise<RunResult> {
     if (attach) guard.assert(attach.url);
     await options.onPrepared?.(data.caseId);
     if (mode === 'fill') log(`填写前提示 ${current.redactor.redact(module.autoSaveNotice)}`);
-    const { page: active, context } = await session.start(current.progress);
+    if (preparation?.isolated && options.sharedSession) throw new Error('该步骤要求独立上下文，不能复用共享会话');
+    const { page: active, context } = await session.start(current.progress, preparation?.isolated);
     page = active;
     if (session.interrupted) {
       current.record.status = 'interrupted';
@@ -228,11 +257,26 @@ export async function run(options: RunOptions): Promise<RunResult> {
     }
     if (attach) attachedTarget = active.url();
     unwatch = guard.watch(active, detail => current.progress('page.dialog', detail), () => current.record.redaction.sensitive);
+    if (preparation) {
+      current.progress('seed.beforeOpen');
+      const recovered = await preparation.beforeOpen(active);
+      if (recovered) return conclude(recovered);
+      if (session.interrupted) throw new Error('已中断');
+    }
     while (true) {
       recovery = recoveryProgress();
       effective = undefined;
       current.progress(attach ? 'page.assertAttached' : 'page.open');
       if (!attach) await module.open(active, environment, options.params);
+      const openedUrl = active.url();
+      function checkTarget(url: string) {
+        if (attach) guard.assert(url);
+        else {
+          if (url !== 'about:blank') assertAllowedOrigin(url, environment);
+          if (url !== openedUrl) throw new Error('托管页面已切换，请核对记录后重新操作');
+        }
+      }
+      checkTarget(openedUrl);
       guard.assert(active.url());
       await assertAuthenticated(active, environment);
       guard.assert(active.url());
@@ -245,7 +289,9 @@ export async function run(options: RunOptions): Promise<RunResult> {
         if (!observed || identity !== undefined && identity !== observed) throw new Error('无法确认同一记录和会话，已停止操作。');
         identity = observed;
       }
+      checkTarget(active.url());
       await module.assertReady(active, 'fill');
+      checkTarget(active.url());
       await assertIdentity();
       guard.assert(active.url());
       if (attach) {
@@ -260,7 +306,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       }
       await fillCase({
         page: active, data, options,
-        assertOrigin: guard.assert, assertIdentity,
+        assertOrigin: checkTarget, assertIdentity,
         redactor: current.redactor,
         progress: current.progress,
         track,
@@ -271,15 +317,21 @@ export async function run(options: RunOptions): Promise<RunResult> {
         },
       });
       if (mode === 'seed') {
+        checkTarget(active.url());
+        await assertAuthenticated(active, environment);
+        await preparation?.beforeSubmit?.(active);
         await assertIdentity();
+        checkTarget(active.url());
+        if (session.interrupted) throw new Error('已中断');
         current.progress('seed.start');
-        const outcome = await module.seed!(active, data, current.progress);
-        current.record.outcome = current.redactor.redact(outcome);
-        current.record.status = outcome.status;
-        if (outcome.status === 'created') log(`已读回创建记录 ${current.redactor.redact(outcome.businessId)}`);
-        else console.error(current.redactor.redact(outcome.reason));
-        if (outcome.status === 'unknown') console.error(`提交结果待确认，请先查询 ${current.redactor.redact(outcome.lookup)}`);
-        return { exitCode: outcome.status === 'created' ? 0 : outcome.status === 'unknown' ? 2 : 1, outcome };
+        let outcome: SeedOutcome;
+        try {
+          outcome = await module.seed!(active, data, current.progress);
+        } catch {
+          // A thrown submit call is not evidence that the server did not write.
+          outcome = { status: 'unknown', reason: '提交中断，未取得可确认的回执', lookup: '按原始业务键核对本次提交' };
+        }
+        return conclude(outcome);
       }
       if (attach && active.url() !== attachedTarget) await options.onPrepared?.(data.caseId);
       current.record.status = 'filled';
@@ -333,7 +385,13 @@ export async function run(options: RunOptions): Promise<RunResult> {
     return { exitCode: session.interrupted ? 130 : 1 };
   } finally {
     try {
-      const failure = ['failed', 'rejected', 'unknown'].includes(current.record.status);
+      try {
+        await preparation?.dispose?.();
+      } catch {
+        current.progress('seed.disposeFailed', '清理失败，请保留检查点并人工核对，禁止重复提交。');
+      }
+      const failure = ['failed', 'rejected', 'unknown'].includes(current.record.status) ||
+        current.record.outcome?.status === 'created' && current.record.outcome.verified === false;
       if (failure && onPage && !guard.failure && canCollectEvidence() && page && !page.isClosed()) {
         try {
           guard.assert(page.url());

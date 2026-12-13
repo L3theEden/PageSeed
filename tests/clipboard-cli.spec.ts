@@ -73,6 +73,24 @@ syncBuiltinESMExports();
     expect(await created.json()).toMatchObject({ employee_code: '000271' });
     const actions = (await readFile(clipboardLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     expect(actions).toEqual([{ action: 'read' }, { action: 'write', value: outcome.businessId }]);
+    const adapter = `${project}/src/systems/demo/modules/profile/page.ts`;
+    await writeFile(adapter, (await readFile(adapter, 'utf8')).replace('seed: submitProfile,', `
+      seed: submitProfile,
+      async prepareSeed() {
+        return { async beforeOpen() {
+          return { status: 'created', verified: false, businessId: 'failed-verification', evidence: {} };
+        } };
+      },`));
+    await expect(run('seed', '--system', 'demo', '--module', 'profile', '--case', 'PROFILE_001', '--copy-id'))
+      .rejects.toMatchObject({ code: 1, stdout: expect.stringContaining('独立验收未通过') });
+    expect((await readFile(clipboardLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line))).toEqual(actions);
+    env.PAGESEED_TEST_CLIPBOARD_VALUE = url;
+    await writeFile(`${project}/config/environments.local.json`, JSON.stringify({
+      _defaults: { blockedOrigins: [baseURL] },
+      demo: { local: { baseUrl: baseURL, cdpUrl: 'http://127.0.0.1:1' } },
+    }));
+    await expect(run('fill', '--url-clip', '--case', 'PROFILE_002'))
+      .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('blockedOrigins') });
   } finally {
     await context.close();
   }

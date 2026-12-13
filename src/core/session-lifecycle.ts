@@ -37,8 +37,8 @@ function operator(page: Page, log: (...args: unknown[]) => void, finishOnEof = f
   };
 }
 
-async function openContext(browser: Browser, environment: Environment) {
-  const context = await browser.newContext(contextOptions(environment));
+async function openContext(browser: Browser, environment: Environment, isolated = false) {
+  const context = await browser.newContext({ ...contextOptions(environment), ...(isolated && { serviceWorkers: 'block' }) });
   context.setDefaultTimeout(environment.timeoutMs ?? 8000);
   context.setDefaultNavigationTimeout(environment.navigationTimeoutMs ?? 15000);
   return { context, page: await context.newPage() };
@@ -73,7 +73,7 @@ export function createRunSession(options: Pick<RunOptions, 'attach' | 'environme
     return terminal ??= operator(page, log);
   }
 
-  async function start(progress: Progress) {
+  async function start(progress: Progress, isolated = false) {
     cancellation.signal.throwIfAborted();
     if (attach) {
       progress('browser.attach');
@@ -86,7 +86,7 @@ export function createRunSession(options: Pick<RunOptions, 'attach' | 'environme
     const browser = await chromium.launch(launchOptions(environment, mode !== 'fill' && !environment.manualLogin));
     cleanup = () => browser.close();
     cancellation.signal.throwIfAborted();
-    const { context, page } = await openContext(browser, environment);
+    const { context, page } = await openContext(browser, environment, isolated);
     cancellation.signal.throwIfAborted();
     if (environment.manualLogin) await manualLogin(page, environment, input(page), progress);
     return { page, context };

@@ -75,6 +75,7 @@ export async function runScenario(options: ScenarioOptions): Promise<ScenarioRep
   let active: Promise<RunResult> | undefined;
   let handoff: string | undefined;
   let haltedByUnknown = false;
+  let failedVerification = false;
   let policyError: Error | undefined;
   let stepCode = 0;
 
@@ -107,6 +108,7 @@ export async function runScenario(options: ScenarioOptions): Promise<ScenarioRep
       redactionMemory: memory,
     });
     haltedByUnknown ||= result.outcome?.status === 'unknown';
+    failedVerification ||= result.outcome?.status === 'created' && result.outcome.verified === false;
     stepCode = Math.max(stepCode, result.exitCode);
     handoff = stepMode === 'fill' && result.exitCode === 0 ? envName : undefined;
     return result;
@@ -116,7 +118,8 @@ export async function runScenario(options: ScenarioOptions): Promise<ScenarioRep
     const stepMode = input.mode ?? mode;
     if (pool.interrupted) throw new Error('已中断');
     if (stepMode === 'seed' && mode === 'fill') rejectPolicy('fill --scenario 属于只填不提交模式，禁止执行 seed 步骤');
-    if (stepMode === 'seed' && haltedByUnknown) rejectPolicy('前一步提交结果待确认，请先查询，场景已阻止后续 seed 步骤');
+    if (haltedByUnknown) rejectPolicy('前一步提交结果待确认，请先查询，场景已阻止后续步骤');
+    if (failedVerification) rejectPolicy('前一步已创建但独立验收未通过，已阻止全部后续步骤');
     if (policyError) throw policyError;
     if (active) rejectPolicy('场景步骤必须按顺序等待完成');
     active = execute(input, stepMode);
@@ -152,6 +155,6 @@ export async function runScenario(options: ScenarioOptions): Promise<ScenarioRep
     if (active) await active.catch(() => undefined);
     await pool.stop();
   }
-  report.exitCode = pool.interrupted ? 130 : haltedByUnknown ? 2 : Math.max(report.exitCode, stepCode);
+  report.exitCode = pool.interrupted ? 130 : haltedByUnknown ? 2 : failedVerification ? 1 : Math.max(report.exitCode, stepCode);
   return report;
 }

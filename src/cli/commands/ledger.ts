@@ -18,10 +18,11 @@ export const ledger: Command = async ({ command, arg, values, usageFor }) => {
     const rows = await listRuns({ system: values.system, module: values.module, status: values.status,
       scenario: values.scenario, scenarioRunId: values['scenario-run'], limit });
     if (values.json) show(rows);
-    else console.log(formatTable(['运行 ID', '状态', '场景', '模块', '用例', '用例说明', '业务 ID', '查询'],
+    else console.log(formatTable(['运行 ID', '状态', '场景', '模块', '用例', '用例说明', '业务 ID', '独立验收', '查询'],
       rows.map(row => [row.runId, row.status, row.stepIndex === undefined ? row.scenario : `${row.scenario}#${row.stepIndex}`,
-        row.module, row.caseId, row.caseName, row.businessId, row.lookup]),
-      [64, 18, 48, 24, 28, 32, 26, 45]));
+        row.module, row.caseId, row.caseName, row.businessId,
+        row.status !== 'created' ? '' : row.verified === undefined ? '未声明' : row.verified ? '通过' : '未通过', row.lookup]),
+      [64, 18, 48, 24, 28, 32, 26, 12, 45]));
   }
   if (command === 'inspect') show(await inspectRun(arg!));
   if (command === 'export-bundle') show(await exportBundle(arg!, values['include-screenshot'] ?? false));

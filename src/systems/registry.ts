@@ -43,7 +43,7 @@ export const systems: ReadonlyMap<string, ReadonlyMap<string, PageModule>> = reg
 
 const profileDelivery: Scenario = async ctx => {
   const profile = await ctx.step({ module: 'profile', caseId: ctx.caseId ?? 'PROFILE_001', overrides: ctx.overrides, params: ctx.params });
-  if (profile.outcome?.status !== 'created') return profile.exitCode;
+  if (profile.exitCode || profile.outcome?.status !== 'created') return profile.exitCode;
   const delivery = await ctx.seed({ module: 'delivery', caseId: 'DELIVERY_001', overrides: [`profile_id=${profile.outcome.businessId}`] });
   return delivery.exitCode;
 };

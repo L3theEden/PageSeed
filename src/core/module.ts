@@ -35,9 +35,31 @@ export function pageDetailRows(values: PageValues, detail: { key: string; isLega
 }
 
 export type SeedOutcome =
-  | { status: 'created'; businessId: string; evidence: unknown }
+  | { status: 'created'; businessId: string; evidence: unknown; verified?: boolean }
   | { status: 'rejected'; reason: string }
   | { status: 'unknown'; reason: string; lookup: string };
+
+export interface SeedContext {
+  runId: string;
+  system: string;
+  environmentName: string;
+  environment: Environment;
+  params: Readonly<Record<string, string>>;
+  dryRun: boolean;
+  now: Date;
+}
+
+export interface SeedPreparation {
+  /** Require a private managed context with Service Workers blocked. */
+  isolated?: boolean;
+  beforeOpen(page: Page): Promise<SeedOutcome | undefined>;
+  beforeSubmit?(page: Page): Promise<void>;
+  dispose?(): Promise<void>;
+}
+
+export type PrepareSeed<S extends WorkbookSchema = WorkbookSchema> = (
+  data: TypedWorkbookCase<S>, context: SeedContext, progress: Progress,
+) => Promise<SeedPreparation | void>;
 
 export type UrlQuery = Readonly<Record<string, string | { startsWith: string; except?: readonly string[] }>>;
 
@@ -59,5 +81,6 @@ export interface PageModule<S extends WorkbookSchema = WorkbookSchema> {
   readValues?(page: Page): Promise<PageValues>;
   fieldLocator?(page: Page, field: string, lineNo?: number, detail?: string): Locator | undefined;
   readValidationErrors?(page: Page): Promise<string[]>;
+  prepareSeed?: PrepareSeed<S>;
   seed?(page: Page, data: TypedWorkbookCase<S>, progress: Progress): Promise<SeedOutcome>;
 }

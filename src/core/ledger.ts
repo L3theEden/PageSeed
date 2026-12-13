@@ -14,7 +14,7 @@ interface RunRecord {
   requestedCase: string;
   caseName?: string;
   data?: { caseName?: string };
-  outcome?: { businessId?: string; lookup?: string };
+  outcome?: { businessId?: string; verified?: boolean; lookup?: string };
   redaction?: { applied: boolean; sensitive: boolean };
   evidence?: string[];
   scenario?: { name: string; runId: string; stepIndex: number };
@@ -53,7 +53,7 @@ export async function listRuns(filters: RunFilters = {}) {
     throw new Error('--scenario-run 格式无效');
   }
   const results: { runId: string; status: string; module?: string; caseId?: string; caseName?: string;
-    businessId?: string; lookup?: string; scenario?: string; scenarioRunId?: string; stepIndex?: number }[] = [];
+    businessId?: string; verified?: boolean; lookup?: string; scenario?: string; scenarioRunId?: string; stepIndex?: number }[] = [];
   for (const id of await paths()) {
     try {
       const { runId, system, module, status, requestedCase, caseName, data, outcome, scenario } = await inspectRun(id);
@@ -67,6 +67,7 @@ export async function listRuns(filters: RunFilters = {}) {
           (filters.scenarioRunId !== undefined && scene?.runId !== filters.scenarioRunId)) continue;
       results.push({ runId, module, status, caseId: requestedCase, caseName: caseName ?? data?.caseName,
         businessId: outcome?.businessId, lookup: outcome?.lookup,
+        ...(typeof outcome?.verified === 'boolean' && { verified: outcome.verified }),
         ...(scene && { scenario: scene.name, scenarioRunId: scene.runId, stepIndex: scene.stepIndex }) });
     } catch {
       if (filters.system !== undefined || filters.module !== undefined ||
@@ -90,7 +91,7 @@ export async function cleanRuns(days: number, apply: boolean) {
   for (const id of await paths()) {
     if (id.slice(0, 24) >= cutoff) continue;
     const record = await inspectRun(id).catch(() => undefined);
-    if (!record || !['valid', 'planned', 'filled', 'created', 'failed', 'rejected', 'interrupted'].includes(record.status)) continue;
+    if (!record || record.outcome?.verified === false || !['valid', 'planned', 'filled', 'created', 'failed', 'rejected', 'interrupted'].includes(record.status)) continue;
     candidates.push(id);
     if (apply) await rm(join(runsRoot, id), { recursive: true });
   }
