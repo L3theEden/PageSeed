@@ -73,6 +73,10 @@ test('敏感值仅进入页面和业务记录，预览、运行记录和分享�
   expect(names).toEqual(['REVIEW.txt', 'run.json']);
   const { stdout: bundleRecord } = await exec('/usr/bin/unzip', ['-p', path, 'run.json']);
   expect(bundleRecord).not.toContain(marker);
+  expect(bundleRecord).not.toContain(orderBook);
+  expect(bundleRecord).not.toContain(baseURL!);
+  expect(stored).not.toContain(orderBook);
+  expect(stored).not.toContain(baseURL!);
   expect(JSON.parse(bundleRecord)).toMatchObject({ evidence: [], outcome: { evidence: { record: { instructions: '[已脱敏]' } } } });
   await info.attach('run-export-evidence', { body: JSON.stringify({ runId: id, businessId: record.outcome.businessId, names }), contentType: 'application/json' });
 });
@@ -125,4 +129,32 @@ test('结果未知退出 2 并留存查询线索，清理仅删除已收口的�
   expect(apply.code).toBe(0);
   expect(JSON.parse(apply.stdout)).toEqual({ applied: true, runs: [ready] });
   expect((await readdir(root)).sort()).toEqual([pending, actual.runId, 'ordinary-directory'].sort());
+});
+
+test('定位值只供核对，预览、恢复、错误和工作簿路径不泄漏标识', async ({}, info) => {
+  const { run } = await import('../src/core/run.ts');
+  const { recoveryProgress } = await import('../src/core/recovery.ts');
+  const { initTemplate } = await import('../src/core/template.ts');
+  const schema = { moduleId: 'context', version: 1, fields: { target: 'text', memo: 'text' },
+    details: { lines: { fields: { sku: 'text', count: 'number' } } } } as const;
+  const dataFile = await initTemplate(info.outputPath('private-fixture.xlsx'), schema, {
+    rows: [{ case_id: 'CASE', target: 'PrivateReference', memo: 'note' }],
+    details: { lines: [{ case_id: 'CASE', line_no: 7, sku: 'SecretItem', count: 0 }] },
+  });
+  const options = {
+    mode: 'fill', system: 'test', environmentName: 'local', dataFile, configFile: info.outputPath('private-config.json'),
+    environment: { baseUrl: 'http://127.0.0.1', timeZone: 'UTC', manualLogin: false },
+    module: { schema, contextFields: ['target'], detailContextFields: { lines: ['sku'] }, autoSaveNotice: '',
+      async open() { throw new Error('不应打开'); }, async assertReady() {}, async fill() {}, async readValues() { return {}; } },
+    dryRun: true, json: true, caseId: 'CASE',
+  } as const;
+  const reports: import('../src/core/run.ts').RunReport[] = [];
+  expect(await run({ ...options, onReport: row => reports.push(row) })).toEqual({ exitCode: 0 });
+  const data = reports[0]!.effectiveData!;
+  expect(data.values).toEqual({ target: '[已脱敏]', memo: 'note' });
+  expect(data.details!.lines![0]!.values).toEqual({ sku: '[已脱敏]', count: 0 });
+  const recovery = recoveryProgress().describe(options, 'CASE', data);
+  expect(recovery.command).toContain('--only memo');
+  expect(recovery.guidance.join('')).toContain('占位符');
+  expect(JSON.stringify([reports, recovery])).not.toMatch(/PrivateReference|SecretItem|private-fixture|private-config/);
 });

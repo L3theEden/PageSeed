@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { portableEvidence } from './redact.ts';
 
 export const runsRoot = 'output/runs';
 const runIdPattern = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9-]{36}$/i;
@@ -113,7 +114,7 @@ export async function exportBundle(runId: string, includeScreenshot: boolean) {
       files.push('failure.png');
       await copyFile(screenshot, join(staging, 'failure.png'));
     }
-    await writeFile(join(staging, 'run.json'), JSON.stringify({ ...record, evidence: exists ? ['failure.png'] : [] }, null, 2), { mode: 0o600 });
+    await writeFile(join(staging, 'run.json'), JSON.stringify(portableEvidence({ ...record, evidence: exists ? ['failure.png'] : [] }), null, 2), { mode: 0o600 });
     await writeFile(join(staging, 'REVIEW.txt'), [
       '分享前人工核查页面、标识符、绝对路径及未在 schema 声明的敏感数据。',
       'trace 可能含会话或页面数据。此包未纳入 trace 和认证文件。',

@@ -17,7 +17,8 @@ function compareFields(fields: WorkbookSchema['fields'], input: WorkbookCase['va
   return Object.entries(fields).map(([field, specification]) => {
     const value = Object.hasOwn(input, field) ? input[field] : undefined;
     const locating = contexts.includes(field);
-    const sensitive = locating || fieldSpec(specification).sensitive;
+    const spec = fieldSpec(specification);
+    const sensitive = locating || spec.sensitive || spec.kind === 'file';
     const changed = JSON.stringify(before[field]) !== JSON.stringify(after[field]);
     return {
       field, ...row,

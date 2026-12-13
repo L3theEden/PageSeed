@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import type { TypedWorkbookCase, WorkbookSchema } from './workbook.ts';
+import type { TypedWorkbookCase, WorkbookCase, WorkbookSchema } from './workbook.ts';
 
 export interface Environment {
   baseUrl: string;
@@ -39,6 +39,12 @@ export type SeedOutcome =
   | { status: 'rejected'; reason: string }
   | { status: 'unknown'; reason: string; lookup: string };
 
+export interface SeedBasis {
+  runId: string;
+  now: string;
+  timeZone: string;
+}
+
 export interface SeedContext {
   runId: string;
   system: string;
@@ -47,6 +53,8 @@ export interface SeedContext {
   params: Readonly<Record<string, string>>;
   dryRun: boolean;
   now: Date;
+  /** Reparse the same case and overrides under the original local checkpoint basis. */
+  restoreInput(basis: SeedBasis): Promise<WorkbookCase>;
 }
 
 export interface SeedPreparation {

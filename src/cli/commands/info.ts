@@ -54,9 +54,9 @@ export const cases: Command = async context => {
   if (!target.dataFile) throw new Error('该模块没有默认工作簿，请提供 --data');
   context.usageFor(1, caseFlags);
   const rows = await readCases(target);
-  const redactor = createRedactor(target.module.schema);
+  const redactor = createRedactor(target.module.schema, undefined, target.module);
   for (const row of rows) redactor.collect(row);
-  const safe = rows.map(row => redactor.redact(row));
+  const safe = rows.map(row => redactor.redactCase(row));
   if (context.values.json) show(safe);
   else console.log(formatTable(['用例', '说明', 'Excel 行', '主表输入', '明细行'],
     safe.map(row => [row.caseId, row.caseName, row.source.row, Object.keys(row.values).length, row.items?.length ?? 0])));

@@ -14,7 +14,7 @@ import { runsRoot } from './ledger.ts';
 import type { Environment, FieldProgress, PageModule, Progress, SeedOutcome, SeedPreparation } from './module.ts';
 import { createOriginGuard } from './origin-guard.ts';
 import { printRecovery, recoveryProgress } from './recovery.ts';
-import { createRedactor } from './redact.ts';
+import { createRedactor, portableEvidence, portableText } from './redact.ts';
 import type { redactionMemory } from './redact.ts';
 import { assertAllowedOrigin, assertPageRoute, isReplayablePageUrl, parseRoutePath } from './route.ts';
 import { createRunSession } from './session-lifecycle.ts';
@@ -90,14 +90,14 @@ export function dataError(error: unknown, module: Pick<PageModule, 'schema'>) {
 }
 
 function makeJournal(options: RunOptions, runId: string, log: (...args: unknown[]) => void,
-  redactor = createRedactor(options.module.schema, options.redactionMemory)) {
+  redactor = createRedactor(options.module.schema, options.redactionMemory, options.module)) {
   const dir = join(runsRoot, runId);
   const journal = join(dir, 'run.json');
   const write = (options.mode !== 'validate' && !options.dryRun) || options.record;
   if (write) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const record: RunReport = {
     runId, mode: options.mode, system: options.system, environment: options.environmentName, module: options.module.schema.moduleId,
-    status: 'started', codeVersion: codeVersion(), templateVersion: options.module.schema.version, workbook: options.dataFile,
+    status: 'started', codeVersion: codeVersion(), templateVersion: options.module.schema.version, workbook: portableText(options.dataFile),
     requestedCase: options.caseId,
     redaction: { applied: true, sensitive: redactor.sensitive || options.sharedSession?.allowEvidence === false },
     scenario: options.scenario, steps: [], evidence: [],
@@ -110,11 +110,13 @@ function makeJournal(options: RunOptions, runId: string, log: (...args: unknown[
   const progress: Progress = (step, detail, field) => {
     const comparisons = step === 'page.comparison' ? (detail as FieldComparison[]).map(entry => ({
       ...entry, field: redactor.redact(entry.field), detail: redactor.redact(entry.detail),
-      before: redactor.redact(entry.before), after: redactor.redact(entry.after),
+      before: portableEvidence(redactor.redact(entry.before)), after: portableEvidence(redactor.redact(entry.after)),
     })) : undefined;
-    const safe = comparisons ?? redactor.redact(detail);
+    const safe = comparisons ?? (step === 'fill.recovery' || detail === undefined ? redactor.redact(detail) :
+      portableEvidence(redactor.redact(detail)));
     const safeField = field && { ...field, field: redactor.redact(field.field), detail: redactor.redact(field.detail) };
-    record.steps.push({ step: redactor.redact(step), at: new Date().toISOString(), detail: safe, field: safeField });
+    const label = portableText(redactor.redact(step));
+    record.steps.push({ step: label, at: new Date().toISOString(), detail: safe, field: safeField });
     save();
     if (comparisons) {
       if (!options.json) {
@@ -124,7 +126,7 @@ function makeJournal(options: RunOptions, runId: string, log: (...args: unknown[
           entry.action, entry.before, entry.after, entry.linkedChange ? '是' : '',
         ])));
       }
-    } else if (field?.stage !== 'verified') log(`[${redactor.redact(step)}]`, safe ?? '');
+    } else if (field?.stage !== 'verified') log(`[${label}]`, safe ?? '');
   };
   let reported = false;
   function announce() {
@@ -177,28 +179,42 @@ export async function run(options: RunOptions): Promise<RunResult> {
   let effective: WorkbookCase | undefined;
   let unwatch: (() => void) | undefined;
   let recovery = recoveryProgress();
-  async function loadCase(caseId: string, runId: string, redactor: ReturnType<typeof createRedactor>) {
-    const settings = { runId, timeZone: environment.timeZone, now: runId === firstRunId ? now : new Date() };
+  async function loadCase(caseId: string, runId: string, redactor: ReturnType<typeof createRedactor>,
+    at = runId === firstRunId ? now : new Date()) {
+    const settings = { runId, timeZone: environment.timeZone, now: at };
     const selected = selectCase(await loadWorkbook(dataFile, module.schema, settings), caseId);
     redactor.collect(selected);
     const data = applyOverrides(selected, module.schema, options.overrides ?? [], settings);
     redactor.collect(data);
     return data;
   }
+  function safeLookup(value: string) {
+    // Keep the historical, local CLI lookup for a loopback test service only. Bundles always remove URLs.
+    if (!current.redactor.sensitive && URL.canParse(value)) {
+      const url = new URL(value);
+      if (['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) && url.origin === new URL(environment.baseUrl).origin &&
+          !url.username && !url.password && !url.hash && !/auth|token|secret|password|session|ticket|signature|code=/i.test(url.search)) {
+        return value;
+      }
+    }
+    return portableText(value);
+  }
   function conclude(outcome: SeedOutcome): RunResult {
     const { redactor, record } = current;
     // Keep protocol flags typed even when the schema also masks a boolean or a field called "status".
     record.outcome = outcome.status === 'created'
-      ? { ...redactor.redact(outcome), status: 'created', verified: outcome.verified }
-      : { ...redactor.redact(outcome), status: outcome.status } as SeedOutcome;
+      ? { ...portableEvidence(redactor.redact(outcome)), status: 'created', verified: outcome.verified }
+      : outcome.status === 'rejected'
+        ? { status: 'rejected', reason: portableText(redactor.redact(outcome.reason)) }
+        : { status: 'unknown', reason: portableText(redactor.redact(outcome.reason)), lookup: safeLookup(redactor.redact(outcome.lookup)) };
     record.status = outcome.status;
     if (outcome.status === 'created') {
       const verdict = outcome.verified === undefined ? '未声明' : outcome.verified ? '通过' : '未通过，停止交接';
       log(`已读回创建记录 ${redactor.redact(outcome.businessId)}，独立验收${verdict}`);
       return { exitCode: outcome.verified === false ? 1 : 0, outcome };
     }
-    console.error(redactor.redact(outcome.reason));
-    if (outcome.status === 'unknown') console.error(`提交结果待确认，请先查询 ${redactor.redact(outcome.lookup)}`);
+    if (record.outcome.status !== 'created') console.error(record.outcome.reason);
+    if (record.outcome.status === 'unknown') console.error(`提交结果待确认，请先查询 ${record.outcome.lookup}`);
     return { exitCode: outcome.status === 'unknown' ? 2 : 1, outcome };
   }
   function readOnlyStatus(status: string) {
@@ -229,10 +245,22 @@ export async function run(options: RunOptions): Promise<RunResult> {
     if (mode === 'seed' && attach) throw new Error('Seed 仅允许托管会话');
     if (mode === 'seed' && module.prepareSeed) {
       current.progress('seed.prepare');
+      let restoring = true;
       preparation = await module.prepareSeed(data, {
         runId: firstRunId, system: options.system, environmentName: options.environmentName,
         environment, params: Object.freeze({ ...options.params }), dryRun: Boolean(options.dryRun), now,
+        async restoreInput(basis) {
+          if (!restoring || basis.timeZone !== environment.timeZone || !basis.runId || !Number.isFinite(Date.parse(basis.now))) {
+            throw new Error('无法恢复原始解析依据');
+          }
+          const restored = await loadCase(options.caseId, basis.runId, current.redactor, new Date(basis.now));
+          assertCaseValid(restored, module.schema, 'seed');
+          data = restored;
+          remember(data);
+          return restored;
+        },
       }, current.progress);
+      restoring = false;
       if (session.interrupted) throw new Error('已中断');
     }
     if (mode === 'validate' || options.dryRun) {
@@ -344,10 +372,10 @@ export async function run(options: RunOptions): Promise<RunResult> {
       }
       current.announce();
       let nextId: string | undefined;
-      let nextRedactor = createRedactor(module.schema);
+      let nextRedactor = createRedactor(module.schema, undefined, module);
       const next = await nextFillCase(ownedSession!.input(active), async caseId => {
         nextId = newRunId();
-        nextRedactor = createRedactor(module.schema);
+        nextRedactor = createRedactor(module.schema, undefined, module);
         const candidate = await loadCase(caseId, nextId, nextRedactor);
         assertCaseValid(candidate, module.schema, 'fill');
         return candidate;
@@ -372,7 +400,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
     if (attach && guard.failure) await options.onPrepared?.(options.caseId);
     const detail = guard.failure?.message ?? (page && current.record.redaction.sensitive && !(error instanceof FillProtectionError) ?
       '敏感运行中止，请在浏览器核查该步骤。' : dataError(error, module));
-    current.record.error = current.redactor.redact(detail);
+    current.record.error = portableText(current.redactor.redact(detail.replaceAll(dataFile, portableText(dataFile))));
     console.error(`${current.record.steps.at(-1)?.step ?? 'run'} ${current.record.error}`);
     if (mode === 'fill' && effective && !session.interrupted && !guard.failure) {
       const recoveryOptions = attach && page ? {

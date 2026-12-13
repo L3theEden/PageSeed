@@ -10,3 +10,5 @@ playwright-report/
 *.local.xlsx
 ~$*.xlsx
 .DS_Store
+
+.pageseed-checkpoints/

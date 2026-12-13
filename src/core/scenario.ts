@@ -1,7 +1,7 @@
 import type { AttachOptions } from './attach.ts';
 import type { FillSelection } from './fill-selection.ts';
 import type { Environment, PageModule } from './module.ts';
-import { createRedactor, redactionMemory } from './redact.ts';
+import { createRedactor, portableText, redactionMemory } from './redact.ts';
 import { assertAllowedOrigin } from './route.ts';
 import { newRunId, run } from './run.ts';
 import type { RunOptions, RunReport, RunResult } from './run.ts';
@@ -103,7 +103,7 @@ export async function runScenario(options: ScenarioOptions): Promise<ScenarioRep
       trace: options.trace, record: options.record, json: options.json, configFile: options.configFile,
       noHighlight: options.noHighlight, onPrepared: options.onPrepared,
       onReport: entry => { report.steps.push(entry); },
-      sharedSession: pool.step(envName, target, createRedactor(module.schema).sensitive),
+      sharedSession: pool.step(envName, target, createRedactor(module.schema, undefined, module).sensitive),
       scenario: { name, runId: report.scenarioRunId, stepIndex: report.steps.length + 1 },
       redactionMemory: memory,
     });
@@ -149,7 +149,7 @@ export async function runScenario(options: ScenarioOptions): Promise<ScenarioRep
     if (!dryRun && !attach && !report.exitCode && !stepCode && handoff && !pool.interrupted) await pool.handoff(handoff);
   } catch (error) {
     report.exitCode = 1;
-    report.error = redact(error instanceof Error ? error.message : String(error));
+    report.error = portableText(redact(error instanceof Error ? error.message : String(error)));
     console.error(report.error);
   } finally {
     if (active) await active.catch(() => undefined);

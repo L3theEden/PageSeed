@@ -7,7 +7,7 @@ import type { AttachOptions } from './attach.ts';
 import { assertAuthenticated } from './environment.ts';
 import { pageDetailRows } from './module.ts';
 import type { Environment, PageModule, PageValues } from './module.ts';
-import { createRedactor } from './redact.ts';
+import { createRedactor, portableText } from './redact.ts';
 import { assertAllowedOrigin, assertPageRoute } from './route.ts';
 import { checkTemplate, initTemplate } from './template.ts';
 import type { TemplateRow } from './template.ts';
@@ -175,7 +175,7 @@ export async function capture(options: CaptureOptions) {
   const { module, environment, attach } = options;
   const readValues = module.readValues;
   if (!readValues) throw new Error('该模块没有实现 readValues，无法采集当前页面。');
-  const redactor = createRedactor(module.schema);
+  const redactor = createRedactor(module.schema, undefined, module);
   assertAllowedOrigin(attach.url, environment);
   assertPageRoute(attach.url, module);
   const attached = await connectAttachedPage({ ...attach, environment, openIfMissing: false, readOnly: true, exactUrlOnly: true });
@@ -202,7 +202,7 @@ export async function capture(options: CaptureOptions) {
       assertTarget();
       if (redactor.sensitive) throw new Error(error);
       const message = cause instanceof Error ? cause.message : String(cause);
-      const safe = redactor.redact(message);
+      const safe = portableText(redactor.redact(message));
       if (safe === message) throw cause;
       throw new Error(safe, { cause });
     }
