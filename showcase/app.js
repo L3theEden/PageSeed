@@ -10,46 +10,46 @@
       leftTitle: 'Excel 工作簿数据源',
       leftSub: 'data/demo/profile.xlsx',
       leftType: 'table',
-      headers: ['case_id', 'employee_code', 'id_card'],
+      headers: ['case_id', 'employee_code', 'active'],
       rows: [
-        { focus: false, cells: ['PROFILE_001', '000271', '[sensitive]'] },
-        { focus: true, cells: ['PROFILE_002', '000528', '[sensitive]'] },
+        { focus: false, cells: ['PROFILE_001', '000271', 'FALSE'] },
+        { focus: true, cells: ['PROFILE_002', '000528', 'TRUE'] },
       ],
       tabs: ['data', 'help'],
       activeTab: 'data',
       centerTitle: '纯 CLI 确定性执行',
       centerSub: 'pageseed fill',
-      cmd: 'pageseed fill --url https://uat.example.invalid/#/profile/new --case PROFILE_002 --only-empty',
+      cmd: 'pageseed fill --url http://127.0.0.1:4173/profile/new#/profile/new --case PROFILE_002 --only-empty',
       steps: [
-        { label: 'urlPatterns 路由匹配', detail: '自动识别 demo / uat / profile（支持 #/ Hash 路由）' },
-        { label: 'allowedOrigins 域护栏通过', detail: '拒绝优先校验 blockedOrigins，无跨域重定向风险' },
+        { label: 'urlPatterns 路由匹配', detail: '识别 demo / local / profile，复核实际标签页' },
+        { label: 'allowedOrigins 域护栏通过', detail: '拒绝优先，重定向后再次核对目标来源' },
         { label: '覆盖保护写入控件', detail: '跳过已有手填内容与数值 0，仅补填缺失字段并复验实值' },
         { label: '脱敏落盘并保留窗口', detail: 'run.json 权限 0600，敏感列脱敏，交由人工检查后提交' },
       ],
       rightTitle: '已登录目标浏览器',
       rightSub: 'CDP 附着原标签页',
-      url: 'https://uat.example.invalid/#/profile/new',
+      url: 'http://127.0.0.1:4173/profile/new#/profile/new',
       fields: [
         { label: '工号（前导零文本）', value: '000528', state: 'filled' },
         { label: '姓名（已手填，--only-empty 保留）', value: '原手工编辑姓名', state: 'preserved' },
-        { label: '入职日期（{{today+7d}} 展开）', value: '2026-12-19', state: 'filled' },
+        { label: '入职日期（工作簿纯日期）', value: '2026-12-11', state: 'filled' },
       ],
       toast: '页内临时浮层（4 秒自动淡出，不展示敏感值）：已填 2 项，跳过 1 项（已有值），页面保留供人工核对。',
     },
     capture: {
-      meta: 'R1 · 从已手填页面反向采集为标准工作簿',
+      meta: 'R0 · 只读当前页面，采集到本机工作簿',
       leftTitle: '反采生成的标准工作簿',
       leftSub: 'output/captured.xlsx',
       leftType: 'table',
-      headers: ['case_id', 'department', 'secret_no'],
+      headers: ['case_id', 'priority', 'instructions'],
       rows: [
-        { focus: true, cells: ['CAPTURED_001', '研发效能部', '[跳过敏感字段]'] },
+        { focus: true, cells: ['CAPTURED_001', 'NORMAL', '[跳过敏感字段]'] },
       ],
       tabs: ['data', 'items', 'help'],
       activeTab: 'data',
       centerTitle: '反向采值与契约校验',
       centerSub: 'pageseed capture',
-      cmd: 'pageseed capture --url https://uat.example.invalid/order/new --case CAPTURED_001 --out output/captured.xlsx',
+      cmd: 'pageseed capture --url http://127.0.0.1:4173/order/new --case CAPTURED_001 --out output/captured.xlsx',
       steps: [
         { label: '附着当前手填标签页', detail: '复用浏览器当前页面状态，不触发刷新与提交' },
         { label: 'readValues 读取主表与明细', detail: '同步采集主表字段、默认 items 及具名 details 子表' },
@@ -58,16 +58,16 @@
       ],
       rightTitle: '业务人员手填表单',
       rightSub: '只读回采源页面',
-      url: 'https://uat.example.invalid/order/new',
+      url: 'http://127.0.0.1:4173/order/new',
       fields: [
-        { label: '申请部门', value: '研发效能部', state: 'filled' },
-        { label: '级联区域', value: '华东 / 上海', state: 'filled' },
-        { label: '保密编号（sensitive: true）', value: '页面保留原值，采值自动跳过', state: 'preserved' },
+        { label: '优先级', value: '普通', state: 'filled' },
+        { label: '明细行号', value: '1、3', state: 'filled' },
+        { label: '申请说明（sensitive: true）', value: '页面保留原值，采值自动跳过', state: 'preserved' },
       ],
-      toast: '采值完成：已输出 output/captured.xlsx，随后可直接执行 pageseed validate 与 fill 复用。',
+      toast: '采值完成。核查 omittedSensitive、omittedFields 和写入行数，补齐缺项后再逐例校验。',
     },
     seed: {
-      meta: 'R2 · 单 worker 零重试 · 三态真实读回与熔断',
+      meta: 'R2 · 正式执行示意，示例命令仅预检',
       leftTitle: '多章节申报工作簿组',
       leftSub: 'data/demo/filing-*.xlsx',
       leftType: 'table',
@@ -77,16 +77,16 @@
         { focus: false, cells: ['2', 'admin', 'filing-admin'] },
         { focus: true, cells: ['3', 'dept_a', 'filing-section-a'] },
       ],
-      tabs: ['data', 'supporting', 'risks'],
-      activeTab: 'supporting',
+      tabs: ['data', 'members', 'attachments'],
+      activeTab: 'members',
       centerTitle: 'Scenario 多角色编排',
       centerSub: 'pageseed seed --scenario',
-      cmd: 'pageseed seed --scenario filing-flow --param sections=a --json',
+      cmd: 'pageseed seed --system demo --env local --scenario filing-flow --param sections=a --dry-run --json',
       steps: [
         { label: '按 env 池隔离并复用角色会话', detail: 'creator / admin / dept_a 独立 BrowserContext 与 Cookie' },
-        { label: '透传上一步真实 businessId', detail: '仅在前一步返回 created 时将单号经 params 传入下一步' },
+        { label: '透传上一步真实 businessId', detail: '核对前一步的退出码、创建事实和验收要求后再传递编号' },
         { label: '条件跳题与多具名 details 校验', detail: 'validateCase 离线拦截联动漏填，支持同源 iframe 控件' },
-        { label: '真实读回三态与台账串联', detail: 'created 退出码 0；遇 unknown 退出码 2 立即熔断后续步骤' },
+        { label: '真实读回三态与台账串联', detail: '创建后验收失败返回 1，结果未知返回 2，均停止交接' },
       ],
       rightTitle: '多章节申报业务回执',
       rightSub: '只读接口读回确认',
@@ -171,12 +171,12 @@
     },
     l3: {
       title: 'L3 文档、回归套件与项目 Agent Skills',
-      desc: '顶层 docs/ 保持精炼权威，历史版本规格与阶段验收统一归档在 docs/archive/；tests/ 承载单 worker 零重试的 118 项回归基线；.agents/skills/ 沉淀面向 Coding Agent 的标准作业手册。',
+      desc: 'docs/ 说明日常使用与接入方法，docs/archive/ 保存各版本的验收证据。tests/ 使用单 worker 和零重试。三个项目技能分别指导页面接入、工作簿维护与引擎开发。',
       boundary: '修改任何系统模块前先读取根目录 AGENTS.md、系统级 AGENTS.md 与对应模块 README，改动后必须执行 npm run check 与 npm test。',
       paths: [
         { path: 'docs/product-definition.md · daily-use.md · internal-adapter.md', desc: '面向产品、业务 QA 与接入开发者的核心权威主文档' },
         { path: 'docs/archive/', desc: '历史路线图、早期规格与 Wave 1 至 Wave 5 本地验收记录归档' },
-        { path: 'tests/*.spec.ts', desc: '覆盖内核契约、路由护栏、脱敏、探针、脚手架与多角色场景的 118 项测试' },
+        { path: 'tests/*.spec.ts', desc: '覆盖内核契约、路由、脱敏、探针、脚手架、恢复与多角色场景的回归测试' },
         { path: '.agents/skills/', desc: 'pageseed-onboarding、pageseed-workbook 与 pageseed-dev 三套项目技能' },
       ],
     },
@@ -191,13 +191,13 @@
       desc: '优先打通高频原位补填能力：用户在已登录的 Chrome/Edge 打开内部表单，直接用 pageseed fill --url 补全字段，完成后保留窗口由人工复核提交。',
       items: [
         '在 <code>schema.ts</code> 中通过 <code>defineWorkbookSchema</code> 声明主表字段、枚举别名与明细结构。',
-        '在 <code>page.ts</code> 配置 <code>urlPatterns</code>（支持 History 与 <code>#/</code> Hash 路径），实现按网址自动选路。',
-        '实现 <code>assertReady(page)</code> 核验当前已打开页面就绪，不依赖托管导航。',
+        '在 <code>page.ts</code> 配置 <code>urlPatterns</code>，同路径子表可补充 <code>urlQuery</code>。',
+        '实现 <code>assertReady(page, intent)</code>，按需声明 <code>readIdentity</code>。采值只读、不取锁。',
         '复用 <code>src/core/index.ts</code> 控件原语完成 <code>fill()</code> 与 <code>readValues()</code>，支持 <code>--only-empty</code> 防覆盖。',
       ],
       filename: 'src/systems/pilot/modules/intake/page.ts',
       code: `import {
-  textValue, choosePortalOption, unique, type PageModule,
+  navigate, textValue, unique, type PageModule,
 } from '../../../../core/index.ts';
 import { intakeSchema } from './schema.ts';
 
@@ -206,22 +206,22 @@ export const intakeModule: PageModule<typeof intakeSchema> = {
   dataFile: 'data/pilot/intake.xlsx',
   urlPatterns: ['/#/portal/intake/new', '/#/portal/intake/*/edit'],
   autoSaveNotice: '表单不自动提交，填写完成后请人工复核保存',
-  async open() {},
+  async open(page, env) {
+    await navigate(page, new URL('/#/portal/intake/new', env.baseUrl).href, env);
+  },
   async assertReady(page) {
-    await unique(page.getByRole('heading', { name: '申请登记' })).waitFor();
+    const title = await unique(page.getByRole('heading', { name: '申请登记' }));
+    await title.waitFor({ state: 'visible' });
   },
   async fill(page, data, progress) {
     if (data.values.code !== undefined) {
-      progress.field('code', 'started');
+      progress('intake.fill.code', undefined, { field: 'code', stage: 'started' });
       await textValue(page.getByTestId('code'), data.values.code);
-      progress.field('code', 'verified');
-    }
-    if (data.values.dept !== undefined) {
-      await choosePortalOption(page, page.getByTestId('dept'), data.values.dept);
+      progress('intake.fill.code', undefined, { field: 'code', stage: 'verified' });
     }
   },
   async readValues(page) {
-    return { values: { code: await page.getByTestId('code').inputValue() } };
+    return { code: await page.getByTestId('code').inputValue() };
   },
 };`,
     },
@@ -241,25 +241,24 @@ export const intakeSchema = defineWorkbookSchema({
   moduleId: 'intake',
   version: 1,
   fields: {
-    code: { kind: 'text', label: '申请编号', required: true },
-    need_review: { kind: 'enum', label: '是否需合规复核', options: ['yes', 'no'] },
+    code: { kind: 'text', label: '申请编号', requiredForSeed: true },
+    need_review: { kind: 'enum', label: '是否需合规复核', options: [{ code: 'yes' }, { code: 'no' }] },
     review_note: { kind: 'text', label: '复核说明' },
     id_number: { kind: 'text', label: '证件号', sensitive: true },
   },
   details: {
     attachments: {
       fields: {
-        doc_title: { kind: 'text', label: '附件名称', required: true },
+        doc_title: { kind: 'text', label: '附件名称', requiredForSeed: true },
         doc_file: { kind: 'file', label: '本地文件路径' },
       },
     },
   },
-  validateCase(row, mode) {
-    if (mode === 'seed' && row.values.need_review === 'yes' && !row.values.review_note) {
-      return [{ field: 'review_note', message: '选择合规复核时必须填写复核说明' }];
-    }
-    return [];
-  },
+}, (row, { mode }) => {
+  if (mode === 'seed' && row.values.need_review === 'yes' && !row.values.review_note) {
+    return [{ field: 'review_note', message: '选择合规复核时必须填写复核说明' }];
+  }
+  return [];
 });`,
     },
     level3: {
@@ -267,7 +266,7 @@ export const intakeSchema = defineWorkbookSchema({
       desc: '仅在确认写入副作用与只读查询路径后启用。实现托管导航、确定性 Seed 读回、多角色 Scenario 编排与独立上下文 Playwright 回归。',
       items: [
         '实现 <code>open(page, env, params)</code> 支持按 <code>params</code> 动态打开特定单据页面。',
-        '实现 <code>seed(page, row, ctx)</code> 提交并按业务 ID 真实读回，严格区分 <code>created</code>、<code>rejected</code> 与 <code>unknown</code>。',
+        '实现 <code>seed(page, row, progress)</code> 提交并按业务 ID 真实读回，严格区分 <code>created</code>、<code>rejected</code> 与 <code>unknown</code>。',
         '运行 <code>ps scaffold scenario &lt;system&gt; &lt;name&gt;</code> 编排跨步骤多角色流程，同角色复用页面、跨 <code>env</code> 隔离会话。',
         '补齐 <code>tests/&lt;system&gt;-*.spec.ts</code>，在单 worker 零重试基线下断言真实业务状态。',
       ],
@@ -275,14 +274,15 @@ export const intakeSchema = defineWorkbookSchema({
       code: `import type { Scenario } from '../../../core/index.ts';
 
 export const scenario: Scenario = async (ctx) => {
-  const created = await ctx.seed({
+  const created = await ctx.step({
     module: 'intake',
     caseId: ctx.caseId ?? 'EXAMPLE_001',
     overrides: ctx.overrides,
     params: ctx.params,
   });
-  if (created.exitCode || ctx.dryRun) return created.exitCode;
-  if (created.outcome?.status !== 'created') return 1;
+  if (created.exitCode || ctx.dryRun || ctx.mode === 'fill') return created.exitCode;
+  // 本示例要求上游独立验收通过。
+  if (created.outcome?.status !== 'created' || created.outcome.verified !== true) return 1;
 
   const businessId = created.outcome.businessId;
   // 切换审批角色 env，隔离 Cookie 与存储态并透传单号
@@ -366,7 +366,7 @@ export const scenario: Scenario = async (ctx) => {
       path: 'demo/',
       layer: 'L1',
       layerName: 'L1-Ref 内置参考靶场服务端',
-      summary: '零外部依赖的本地 Node HTTP 演示应用，用于离线体验 PageSeed 全部能力并作为 118 项回归测试的本地靶机。',
+      summary: '本地 Node HTTP 演示应用，提供合成表单与只读查询，供日常练习和回归测试使用。',
       files: [
         { name: 'server.ts', desc: '本地演示 HTTP 服务（默认 127.0.0.1:4173），内存态存储，进程退出自动清空' },
         { name: 'filings.ts · filings.js', desc: '多章节动态申报服务端与前端联动脚本，模拟条件跳题、附件上传、富文本、日历与同源 iframe' },
@@ -410,7 +410,7 @@ export const scenario: Scenario = async (ctx) => {
       files: [
         { name: '.auth/<system>/<env>.json', desc: 'ps login 保存的 storageState 会话快照，默认 0600 权限' },
         { name: 'output/runs/<run_id>/run.json', desc: '每次执行的脱敏结构化台账，记录步骤状态、校验告警、业务 ID 或查询线索' },
-        { name: 'output/.last-run.json', desc: 'ps last 快捷重填的非敏感路由缓存（自动过滤查询参数与 OAuth 片段）' },
+        { name: 'output/.last-run.json', desc: 'ps last 仅为可安全复跑的单条操作保留入口，私有路由和未决提交不保留' },
         { name: 'output/runs/<run_id>/failure.png', desc: '执行失败自动留存的页面现场截图与诊断包产物' },
       ],
       policy: '全部位于 .gitignore，严禁提交 Git。对外分享 export-bundle 诊断包前须人工复核。',
@@ -420,7 +420,7 @@ export const scenario: Scenario = async (ctx) => {
       path: 'tests/',
       layer: 'L3',
       layerName: 'L3 自动化回归套件',
-      summary: '基于 Playwright 的离线回归基线，覆盖全部 118 项端到端与契约断言，强制单 worker 与零重试。',
+      summary: '基于 Playwright 的离线回归基线，覆盖端到端与契约断言，强制单 worker 与零重试。',
       files: [
         { name: 'workbook*.spec.ts · template.spec.ts', desc: '验证工作簿解析、条件校验、多具名明细、模板升级与中文错误定位' },
         { name: 'hash-route.spec.ts · v11-safety-routing.spec.ts', desc: '验证 #/ Hash 路由、域护栏拒绝优先、跨域重定向拦截与 OAuth 阻断' },
@@ -465,10 +465,10 @@ export const scenario: Scenario = async (ctx) => {
   const SEED_STATES = {
     created: {
       rules: [
-        { label: '退出码', value: '0（真实读回确认创建成功）' },
-        { label: '批量行为', value: '继续执行下一条用例；可配合 --copy-id 将业务单号自动写入剪贴板。' },
+        { label: '退出码', value: '0（已读回真实编号，独立验收通过或旧模块未声明）' },
+        { label: '批量行为', value: '可继续下一条用例。--copy-id 仅支持单条实际 Seed。' },
         { label: '场景行为', value: '将 outcome.businessId 与只读读回字段经 params 安全透传给下游步骤。' },
-        { label: '操作建议', value: '无需人工干预，后续随时可用 pageseed runs --scenario-run 回查完整链路。' },
+        { label: '操作建议', value: '旧模块省略 verified。下游要求独立验收时须确认 verified === true。' },
       ],
       filename: 'output/runs/<run_id>/run.json（created）',
       json: `{
@@ -477,11 +477,33 @@ export const scenario: Scenario = async (ctx) => {
   "module": "order",
   "requestedCase": "ORDER_001",
   "status": "created",
-  "exitCode": 0,
   "outcome": {
     "status": "created",
     "businessId": "ORD-2026-0194",
     "evidence": { "totalAmount": "1280.00", "itemCount": 2 }
+  }
+}`,
+    },
+    unverified: {
+      rules: [
+        { label: '退出码', value: '1（真实编号已确认，独立验收未通过）' },
+        { label: '批量行为', value: '停止批量，保留编号与差异。跳过复制、快捷复跑和自动清理。' },
+        { label: '场景行为', value: '禁止后续填写或提交，即使场景自行返回成功也不能交接。' },
+        { label: '操作建议', value: '按原编号核查持久化读回与工作簿预期，不要再创建一条记录。' },
+      ],
+      filename: '独立验收示例 · run.json 节选',
+      json: `{
+  "status": "created",
+  "outcome": {
+    "status": "created",
+    "businessId": "SAMPLE-001",
+    "verified": false,
+    "evidence": {
+      "status": "FAIL",
+      "rows": [
+        { "field": "total", "expected": 5, "actual": 13 }
+      ]
+    }
   }
 }`,
     },
@@ -490,7 +512,7 @@ export const scenario: Scenario = async (ctx) => {
         { label: '退出码', value: '1（输入校验失败或服务端明确拒绝提交）' },
         { label: '批量行为', value: '记录明确拒绝原因与页面红字告警，不产生重复脏单，按策略汇报失败条目。' },
         { label: '场景行为', value: '立即停止当前场景后续依赖步骤，防止下游在缺少上游单号时继续执行。' },
-        { label: '操作建议', value: '依据 run.json 中的 validationErrors 修正 Excel 数据后重新执行 validate 与 seed。' },
+        { label: '操作建议', value: '核对 outcome.reason，修正输入后先运行 validate 与 seed --dry-run。' },
       ],
       filename: 'output/runs/<run_id>/run.json（rejected）',
       json: `{
@@ -499,7 +521,6 @@ export const scenario: Scenario = async (ctx) => {
   "module": "order",
   "requestedCase": "ORDER_BAD_01",
   "status": "rejected",
-  "exitCode": 1,
   "outcome": {
     "status": "rejected",
     "reason": "库存校验未通过：SKU-09 可用数量不足"
@@ -509,7 +530,7 @@ export const scenario: Scenario = async (ctx) => {
     unknown: {
       rules: [
         { label: '退出码', value: '2（提交后响应超时或回执丢失，真实状态未知）' },
-        { label: '批量行为', value: '立即中止整批造数，严格单 worker 零重试，彻底杜绝网络抖动导致的重复下单。' },
+        { label: '批量行为', value: '中止批量并保留查询线索。遇到超时、重定向或网关错误，不自动重发。' },
         { label: '场景行为', value: '触发强制熔断：即使业务场景代码吞掉异常，引擎仍拦截后续调用并保留退出码 2。' },
         { label: '操作建议', value: '先执行 pageseed runs --status unknown 与 pageseed inspect <run_id>，凭 lookup 反查原单后再决策。' },
       ],
@@ -520,7 +541,6 @@ export const scenario: Scenario = async (ctx) => {
   "module": "order",
   "requestedCase": "ORDER_002",
   "status": "unknown",
-  "exitCode": 2,
   "outcome": {
     "status": "unknown",
     "reason": "提交后网关 504 超时，未能读回业务 ID",
@@ -545,7 +565,7 @@ export const scenario: Scenario = async (ctx) => {
     workbook: [
       { cmd: 'pageseed template init --module <模块> --out output/template.xlsx', desc: '生成带帮助页、前导零格式与下拉约束的标准 .xlsx 模板' },
       { cmd: 'pageseed template check --module <模块> --data data/<系统>/<模块>.xlsx', desc: '离线核对工作簿列结构、明细表与当前 schema 版本兼容性' },
-      { cmd: 'pageseed template upgrade --module <模块> --from old.local.xlsx --out new.xlsx', desc: '保留原表只读，将旧版本数据无损迁移至新版模板' },
+      { cmd: 'pageseed template upgrade --module <模块> --from old.local.xlsx --out new.xlsx', desc: '保留原表只读，将旧数据按键迁移，检查退役列和相对附件路径' },
       { cmd: 'pageseed validate --module <模块> --case <case_id>', desc: '离线校验静态类型、枚举、明细与 validateCase 条件规则' },
       { cmd: 'pageseed capture --url <已手填表单网址> --case <新case_id> --out output/captured.xlsx', desc: '从已手填页面反向采集标准工作簿，自动跳过 sensitive 字段' },
       { cmd: 'pageseed cases --module <模块>', desc: '列出工作簿中所有可用用例、中文说明及启用状态' },
@@ -571,7 +591,7 @@ export const scenario: Scenario = async (ctx) => {
       { cmd: 'npm run ps -- list', desc: '列出当前所有已注册系统、环境、页面模块与场景清单' },
       { cmd: 'npm run ps -- fill --module profile --case PROFILE_001 --dry-run', desc: '离线预览展开后的有效字段值，不启动浏览器' },
       { cmd: 'npm run check', desc: '运行 TypeScript 严格类型检查（tsc --noEmit）' },
-      { cmd: 'npm test', desc: '运行全量 118 项 Playwright 回归套件（单 worker、零重试）' },
+      { cmd: 'npm test', desc: '运行全量 Playwright 回归套件（单 worker、零重试）' },
     ],
   };
 

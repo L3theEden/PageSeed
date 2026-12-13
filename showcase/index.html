@@ -78,7 +78,7 @@
             <div class="wb-pane">
               <div class="wb-pane-head">
                 <h2 class="wb-pane-title" id="wbCenterTitle">纯 CLI 确定性执行</h2>
-                <span class="wb-pane-sub" id="wbCenterSub">pageseed v1.2.2</span>
+                <span class="wb-pane-sub" id="wbCenterSub">pageseed v1.3.0</span>
               </div>
               <pre class="wb-cmd"><code id="wbCmd"></code></pre>
               <ul class="wb-steps" id="wbSteps"></ul>
@@ -175,7 +175,7 @@
             <article class="pillar-cell">
               <h3>附着优先与双路由安全防呆</h3>
               <p>面向 SSO 与 MFA 内部系统，直接附着已有浏览器标签页原位补填。统一解析 History 路径与 SPA 的 #/ Hash 路由，按域名白名单与黑名单优先原则阻断误操作，并保护已有手填值。</p>
-              <p class="pillar-tech">CDP 附着 · parseRoutePath · #/ Hash 路由 · allowedOrigins / blockedOrigins · --only-empty · --only / --skip · 断点续填</p>
+              <p class="pillar-tech">CDP 附着 · urlPatterns · urlQuery · #/ Hash 路由 · allowedOrigins / blockedOrigins · --only-empty · --only / --skip · 断点续填</p>
             </article>
 
             <article class="pillar-cell">
@@ -187,7 +187,7 @@
             <article class="pillar-cell">
               <h3>多步多角色编排与三态对账脱敏</h3>
               <p>Scenario 支持按上一步服务端返回值动态决定后续章节、透传 params、同角色复用页面与跨 env 角色隔离。Seed 严格区分三态读回，敏感字段在单步与跨步骤台账中全链路自动脱敏。</p>
-              <p class="pillar-tech">runScenario · env 会话池 · created / rejected / unknown · 退出码 0 / 1 / 2 · runs --scenario-run · sensitive 跨步脱敏</p>
+              <p class="pillar-tech">prepareSeed · beforeOpen · created / rejected / unknown · outcome.verified · runs --scenario-run</p>
             </article>
           </div>
         </div>
@@ -264,7 +264,7 @@
             </div>
             <div class="skill-item">
               <code>pageseed-workbook</code>
-              <p>规范 WorkbookSchema、条件校验、多具名 details 明细表、capture 采值与模板无损升级。</p>
+              <p>规范 WorkbookSchema、条件校验、多具名 details 明细表、capture 采值与模板按键迁移。</p>
             </div>
             <div class="skill-item">
               <code>pageseed-dev</code>
@@ -321,21 +321,21 @@
             <tbody>
               <tr>
                 <td><span class="tier-cell tier-r0">R0 离线与只读</span></td>
-                <td><code>list</code>、<code>cases</code>、<code>doctor</code>、<code>env init</code>、<code>probe</code>、<code>template</code>、<code>validate</code>、<code>--dry-run</code>、<code>runs</code>、<code>inspect</code></td>
-                <td>不向目标业务系统写入任何数据；探针仅读取控件元数据，模板升级输出为新文件。</td>
+                <td><code>list</code>、<code>cases</code>、<code>doctor</code>、<code>env init</code>、<code>probe</code>、<code>capture</code>、<code>template</code>、<code>validate</code>、<code>--dry-run</code>、<code>runs</code>、<code>inspect</code></td>
+                <td>探针只读结构，采值读取同一表单并保存到本机工作簿。需要编辑或取锁时停止采值。</td>
                 <td>probe 默认不采集当前输入值与校验文案，OAuth 片段与查询参数自动脱敏。</td>
               </tr>
               <tr>
                 <td><span class="tier-cell tier-r1">R1 页面操作不提交</span></td>
-                <td><code>fill</code>（含 <code>fill --scenario</code>）、<code>capture</code>、<code>browser open</code>、<code>last</code></td>
-                <td>在已登录浏览器中填写控件或读取页面值，绝不触发业务提交按钮。</td>
-                <td>执行前校验 allowedOrigins 与 blockedOrigins，fill 场景禁止调用 seed，完成后保留窗口交人工核对。</td>
+                <td><code>fill</code>（含 <code>fill --scenario</code>）、<code>browser open</code></td>
+                <td>原位填写并保留页面。失焦保存或即时上传可能引起写入，事先核实授权。</td>
+                <td>附着填写前校验 allowedOrigins 与 blockedOrigins，fill 场景禁止调用 seed。启动浏览器前自行核对网址。</td>
               </tr>
               <tr>
                 <td><span class="tier-cell tier-r2">R2 确定性造数与回归</span></td>
                 <td><code>seed</code>（单条、批量、<code>--scenario</code>）、<code>npm test</code></td>
                 <td>通过真实表单提交创建业务记录，并按业务 ID 发起只读回读确认。</td>
-                <td>仅限授权测试环境；单 worker 零重试；提交前记录反查键，遇 unknown 退出码 2 立即中止并熔断后续步骤。</td>
+                <td>限授权测试环境，单 worker 零重试。结果未知或验收失败时停止后续步骤。last 沿用原操作的风险级别。</td>
               </tr>
             </tbody>
           </table>
@@ -345,12 +345,13 @@
           <div class="seed-sim-head">
             <div>
               <h3>Seed 三态对账与退出码语义</h3>
-              <p>切换三种提交读回结果，查看批量造数、多步 Scenario 与台账的确定性行为。</p>
+              <p>创建事实与独立验收分开记录。对比不同结果下的批量行为、场景交接和台账。</p>
             </div>
-            <div class="segmented segmented--light" role="tablist" aria-label="切换 Seed 三态结果" id="seedStateTabs">
-              <button type="button" role="tab" aria-selected="true" data-seed="created">created 退出码 0</button>
-              <button type="button" role="tab" aria-selected="false" data-seed="rejected">rejected 退出码 1</button>
-              <button type="button" role="tab" aria-selected="false" data-seed="unknown">unknown 退出码 2</button>
+            <div class="segmented segmented--light" role="tablist" aria-label="切换 Seed 结果和独立验收结论" id="seedStateTabs">
+              <button type="button" role="tab" aria-selected="true" data-seed="created">已创建 · 0</button>
+              <button type="button" role="tab" aria-selected="false" data-seed="unverified">已创建，验收失败 · 1</button>
+              <button type="button" role="tab" aria-selected="false" data-seed="rejected">已拒绝 · 1</button>
+              <button type="button" role="tab" aria-selected="false" data-seed="unknown">待确认 · 2</button>
             </div>
           </div>
 
@@ -364,7 +365,7 @@
           </div>
           <div class="guardrail-col">
             <h3>覆盖保护与断点局部续填</h3>
-            <p>附着填写启用 --only-empty 时会跳过已有值并严格保留数值 0 与布尔 false；也可用 --only 或 --skip 精准控制字段范围。若某个字段写入异常，输出会汇总已验证、出错与待填字段，直接给出可执行的 --only 续填命令。</p>
+            <p>--only-empty 保护已有值，包括 0 和 false。模块可声明多级联动与复合行标识。中断后按表、行号和字段核对进度。--only 只选择主表，剩余明细需单独确认。</p>
           </div>
           <div class="guardrail-col">
             <h3>全链路敏感脱敏与最小权限</h3>
@@ -397,7 +398,7 @@
         <div class="demo-playground reveal">
           <div>
             <h3>L1-Ref 内置脱敏靶场（data/demo/）</h3>
-            <p>仓库自带零外部依赖的本地演示服务，覆盖企业后台典型交互形态，进程退出即清空内存数据，也是全部 118 项自动化测试的离线验证环境。</p>
+            <p>仓库自带零外部依赖的本地演示服务，覆盖企业后台典型交互形态，进程退出即清空内存数据，也是本地回归使用的测试环境。</p>
             <ul class="demo-modules">
               <li>
                 <code>profile</code>
@@ -429,11 +430,11 @@ npm ci &amp;&amp; npx playwright install chromium
 # 2. 终端一：启动本地靶场（默认 127.0.0.1:4173）
 npm run demo
 
-# 3. 终端二：自检、试填与多章节造数体验
-npm run ps -- doctor
-npm run ps -- list
-npm run ps -- fill --module profile --case PROFILE_001
-npm run ps -- seed --scenario filing-flow --param sections=a --json</code></pre>
+# 3. 终端二：自检、填写候选和多章节造数预检
+npm run ps -- doctor --system demo --env local
+npm run ps -- list --system demo --json
+npm run ps -- fill --system demo --env local --module profile --case PROFILE_001 --dry-run
+npm run ps -- seed --system demo --env local --scenario filing-flow --param sections=a --dry-run --json</code></pre>
           </div>
         </div>
       </div>
@@ -445,7 +446,7 @@ npm run ps -- seed --scenario filing-flow --param sections=a --json</code></pre>
       <div>
         <div class="footer-brand">PageSeed 页籽</div>
         <p class="footer-motto">To carry an intention faithfully is to carry its limits with it.</p>
-        <p class="footer-meta">v1.2.2 · macOS · Node 24+ · TypeScript 5.9 · Playwright 1.65 · 118 项回归基线</p>
+        <p class="footer-meta">v1.3.0 · macOS · Node 24+ · TypeScript 5.9 · Playwright 1.65 · 单 worker · 零重试</p>
       </div>
       <nav aria-label="仓库文档链接">
         <ul class="footer-links">
